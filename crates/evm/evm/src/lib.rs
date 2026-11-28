@@ -387,16 +387,6 @@ pub trait ConfigureEvm: Clone + Debug + Send + Sync + Unpin {
         self.context_for_block(block)
     }
 
-    /// Whether the execution context reads the block's senders.
-    ///
-    /// When `true`, the engine recovers every sender before execution starts and builds the
-    /// context with [`ConfigureEvm::context_for_block_with_senders`] or
-    /// [`ConfigureEngineEvm::context_for_payload_with_senders`]. Defaults to `false`, so senders
-    /// are recovered while transactions execute.
-    fn context_uses_senders(&self) -> bool {
-        false
-    }
-
     /// Returns the configured [`BlockExecutorFactory::ExecutionCtx`] for `parent + 1`
     /// block.
     fn context_for_next_block(

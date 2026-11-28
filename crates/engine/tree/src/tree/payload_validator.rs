@@ -1055,29 +1055,15 @@ where
         let prewarm_results = handle.prewarm_results().filter(|_| !input.has_block_access_list());
         let execution_start = Instant::now();
         let evm_config = self.evm_config.clone().with_jit_support();
-        // A context that reads senders needs every sender recovered before execution starts.
-        let uses_senders = self.evm_config.context_uses_senders();
-        let (recovered, recovered_senders) = if uses_senders {
-            let recovered = handle
-                .iter_transactions()
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|err| BlockExecutionError::from(BlockValidationError::other(err)))?;
-            let senders = recovered.iter().map(|tx| *tx.signer()).collect::<Vec<_>>();
-            (recovered, senders)
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let execution_ctx = if uses_senders {
-            self.execution_ctx_with_senders_for(input, &recovered_senders)
-        } else {
-            self.execution_ctx_for(input)
-        }
-        .map_err(BlockExecutionError::other)?;
-        let transactions = if uses_senders {
-            Either::Left(recovered.into_iter().map(Ok))
-        } else {
-            Either::Right(handle.iter_transactions())
-        };
+        // The execution context reads every sender, so recover them before execution starts.
+        let recovered = handle
+            .iter_transactions()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| BlockExecutionError::from(BlockValidationError::other(err)))?;
+        let recovered_senders = recovered.iter().map(|tx| *tx.signer()).collect::<Vec<_>>();
+        let execution_ctx = self
+            .execution_ctx_with_senders_for(input, &recovered_senders)
+            .map_err(BlockExecutionError::other)?;
 
         let (output, senders, built_bal) = debug_span!(target: "engine::tree", "execute_block")
             .in_scope(|| {
@@ -1103,7 +1089,7 @@ where
                 let senders = self.execute_transactions(
                     &mut executor,
                     transaction_count,
-                    transactions,
+                    recovered.into_iter().map(Ok::<_, core::convert::Infallible>),
                     &receipt_tx,
                     &executed_tx_index,
                     prewarm_results.as_deref(),
