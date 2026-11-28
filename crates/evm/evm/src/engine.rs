@@ -3,6 +3,7 @@ use crate::{
     ConfigureEvm, EvmEnvFor, ExecutionCtxFor, TxEnvFor,
 };
 use alloy_consensus::transaction::Either;
+use alloy_primitives::Address;
 use rayon::prelude::*;
 use reth_primitives_traits::TxTy;
 
@@ -16,6 +17,19 @@ pub trait ConfigureEngineEvm<ExecutionData>: ConfigureEvm {
         &self,
         payload: &'a ExecutionData,
     ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error>;
+
+    /// Returns an [`ExecutionCtxFor`] for the given payload whose senders are already recovered,
+    /// in body order.
+    ///
+    /// Defaults to [`ConfigureEngineEvm::context_for_payload`], ignoring `senders`.
+    fn context_for_payload_with_senders<'a>(
+        &self,
+        payload: &'a ExecutionData,
+        senders: &'a [Address],
+    ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error> {
+        let _ = senders;
+        self.context_for_payload(payload)
+    }
 
     /// Returns an [`ExecutableTxIterator`] for the given payload.
     fn tx_iterator_for_payload(

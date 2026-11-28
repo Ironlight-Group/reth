@@ -451,6 +451,30 @@ where
         }
     }
 
+    /// Returns a [`ExecutionCtxFor`] for the given payload or block whose senders are already
+    /// recovered.
+    pub fn execution_ctx_with_senders_for<
+        'a,
+        T: PayloadTypes<BuiltPayload: BuiltPayload<Primitives = N>>,
+    >(
+        &self,
+        input: &'a BlockOrPayload<T>,
+        senders: &'a [Address],
+    ) -> Result<ExecutionCtxFor<'a, Evm>, Evm::Error>
+    where
+        V: PayloadValidator<T, Block = N::Block>,
+        Evm: ConfigureEngineEvm<T::ExecutionData, Primitives = N>,
+    {
+        match input {
+            BlockOrPayload::Payload(payload) => {
+                Ok(self.evm_config.context_for_payload_with_senders(payload, senders)?)
+            }
+            BlockOrPayload::Block(block) => {
+                Ok(self.evm_config.context_for_block_with_senders(block, senders)?)
+            }
+        }
+    }
+
     /// Validates a block that has already been converted from a payload.
     ///
     /// This method performs:
@@ -1031,7 +1055,29 @@ where
         let prewarm_results = handle.prewarm_results().filter(|_| !input.has_block_access_list());
         let execution_start = Instant::now();
         let evm_config = self.evm_config.clone().with_jit_support();
-        let execution_ctx = self.execution_ctx_for(input).map_err(BlockExecutionError::other)?;
+        // A context that reads senders needs every sender recovered before execution starts.
+        let uses_senders = self.evm_config.context_uses_senders();
+        let (recovered, recovered_senders) = if uses_senders {
+            let recovered = handle
+                .iter_transactions()
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| BlockExecutionError::from(BlockValidationError::other(err)))?;
+            let senders = recovered.iter().map(|tx| *tx.signer()).collect::<Vec<_>>();
+            (recovered, senders)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let execution_ctx = if uses_senders {
+            self.execution_ctx_with_senders_for(input, &recovered_senders)
+        } else {
+            self.execution_ctx_for(input)
+        }
+        .map_err(BlockExecutionError::other)?;
+        let transactions = if uses_senders {
+            Either::Left(recovered.into_iter().map(Ok))
+        } else {
+            Either::Right(handle.iter_transactions())
+        };
 
         let (output, senders, built_bal) = debug_span!(target: "engine::tree", "execute_block")
             .in_scope(|| {
@@ -1057,7 +1103,7 @@ where
                 let senders = self.execute_transactions(
                     &mut executor,
                     transaction_count,
-                    handle.iter_transactions(),
+                    transactions,
                     &receipt_tx,
                     &executed_tx_index,
                     prewarm_results.as_deref(),

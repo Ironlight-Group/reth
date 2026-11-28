@@ -495,7 +495,7 @@ pub trait Trace: LoadState<Error: FromEvmError<Self::Evm>> + Call {
         let evm_env = self.evm_env_for_header(block.sealed_block().sealed_header())?;
         let ctx = self
             .evm_config()
-            .context_for_block(block.sealed_block())
+            .context_for_block_with_senders(block.sealed_block(), block.senders())
             .map_err(RethError::other)
             .map_err(Self::Error::from_eth_err)?;
         let changes = self
