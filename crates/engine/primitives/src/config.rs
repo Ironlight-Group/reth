@@ -215,6 +215,12 @@ pub struct TreeConfig {
     /// When enabled, persistence is deferred while a payload job is active. This avoids
     /// persistence I/O competing with block building on latency-sensitive chains.
     suppress_persistence_during_build: bool,
+    /// Whether to persist only finalized blocks.
+    ///
+    /// When enabled, threshold persistence never passes the finalized block and shutdown
+    /// persists up to the finalized block instead of the canonical head. Chains with instant
+    /// finality use this so the database tip never needs a disk reorg.
+    persist_finalized_only: bool,
     /// Whether to disable BAL (Block Access List, EIP-7928) based parallel execution.
     /// When disabled, uses the sequential execution path even when a BAL is available.
     disable_bal_parallel_execution: bool,
@@ -280,6 +286,7 @@ impl Default for TreeConfig {
             share_execution_cache_with_payload_builder: false,
             share_sparse_trie_with_payload_builder: false,
             suppress_persistence_during_build: false,
+            persist_finalized_only: false,
             disable_bal_parallel_execution: false,
             disable_bal_parallel_state_root: false,
             disable_bal_batch_io: false,
@@ -370,6 +377,7 @@ impl TreeConfig {
             share_execution_cache_with_payload_builder,
             share_sparse_trie_with_payload_builder,
             suppress_persistence_during_build: false,
+            persist_finalized_only: false,
             disable_bal_parallel_execution: false,
             disable_bal_parallel_state_root: false,
             disable_bal_batch_io: false,
@@ -787,6 +795,17 @@ impl TreeConfig {
     /// Setter for whether to suppress persistence during payload building.
     pub const fn with_suppress_persistence_during_build(mut self, value: bool) -> Self {
         self.suppress_persistence_during_build = value;
+        self
+    }
+
+    /// Returns whether only finalized blocks are persisted.
+    pub const fn persist_finalized_only(&self) -> bool {
+        self.persist_finalized_only
+    }
+
+    /// Setter for whether to persist only finalized blocks.
+    pub const fn with_persist_finalized_only(mut self, value: bool) -> Self {
+        self.persist_finalized_only = value;
         self
     }
 
