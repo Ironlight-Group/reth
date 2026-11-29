@@ -1686,6 +1686,43 @@ fn test_threshold_persistence_with_state_masking_blocks() {
     assert!(test_harness.tree.canonical_in_memory_state.state_by_hash(retained_hash).is_some());
 }
 
+#[test]
+fn threshold_persistence_stops_at_finalized_block_when_finalized_only() {
+    let blocks: Vec<_> = TestBlockBuilder::eth().get_executed_blocks(0..10).collect();
+    let mut test_harness = TestHarness::new(MAINNET.clone()).with_blocks(blocks.clone());
+    test_harness.tree.config = TreeConfig::default()
+        .with_num_state_masking_blocks(0)
+        .with_persistence_threshold(2)
+        .with_memory_block_buffer_target(1)
+        .with_persist_finalized_only(true);
+
+    assert!(
+        test_harness.tree.get_save_blocks_input(PersistTarget::Threshold).is_none(),
+        "nothing persists before a block is finalized"
+    );
+
+    test_harness
+        .tree
+        .canonical_in_memory_state
+        .set_finalized(blocks[4].recovered_block().clone_sealed_header());
+    let input = test_harness.tree.get_save_blocks_input(PersistTarget::Threshold).unwrap();
+    assert_eq!(input.new_db_tip(), 4);
+    assert_eq!(input.new_partial_state_trie(), 4);
+
+    test_harness.tree.persistence_state.last_persisted_block =
+        blocks[4].recovered_block().num_hash();
+    test_harness.tree.persistence_state.last_state_trie_persisted_block =
+        blocks[4].recovered_block().num_hash();
+    assert!(test_harness.tree.get_save_blocks_input(PersistTarget::Threshold).is_none());
+
+    test_harness
+        .tree
+        .canonical_in_memory_state
+        .set_finalized(blocks[9].recovered_block().clone_sealed_header());
+    let input = test_harness.tree.get_save_blocks_input(PersistTarget::Threshold).unwrap();
+    assert_eq!(input.new_db_tip(), 8, "the in-memory buffer still applies below finalized");
+}
+
 #[tokio::test]
 async fn test_engine_tree_fcu_missing_head() {
     let chain_spec = MAINNET.clone();
@@ -2930,6 +2967,54 @@ mod forkchoice_updated_tests {
 
         // Ensure we persisted right to the tip
         assert_eq!(last_persisted_number, canonical_tip);
+    }
+
+    #[test]
+    fn engine_termination_persists_only_to_finalized_block_when_finalized_only() {
+        let chain_spec = MAINNET.clone();
+        let mut test_block_builder = TestBlockBuilder::eth().with_chain_spec((*chain_spec).clone());
+        let blocks: Vec<_> = test_block_builder.get_executed_blocks(1..11).collect();
+        let finalized = blocks[5].recovered_block().num_hash();
+        let mut test_harness = TestHarness::new(chain_spec).with_blocks(blocks.clone());
+        test_harness.tree.config =
+            test_harness.tree.config.clone().with_persist_finalized_only(true);
+        test_harness
+            .tree
+            .canonical_in_memory_state
+            .set_finalized(blocks[5].recovered_block().clone_sealed_header());
+
+        let (terminate_tx, mut terminate_rx) = oneshot::channel();
+        let to_tree_tx = test_harness.to_tree_tx.clone();
+        let action_rx = test_harness.action_rx;
+        spawn_os_thread("engine", || test_harness.tree.run());
+
+        to_tree_tx
+            .send(FromEngine::Event(FromOrchestrator::Terminate { tx: terminate_tx }))
+            .unwrap();
+
+        let mut last_persisted = None;
+        loop {
+            if terminate_rx.try_recv().is_ok() {
+                break;
+            }
+
+            if let Ok(PersistenceAction::SaveBlocks(input, sender)) =
+                action_rx.recv_timeout(std::time::Duration::from_millis(100))
+            {
+                let last = input.last_block();
+                assert!(last.number <= finalized.number, "persisted past finalized: {last:?}");
+                last_persisted = Some(last);
+                sender
+                    .send(PersistenceResult {
+                        last_block: last,
+                        last_state_trie_block: last,
+                        commit_duration: Some(Duration::ZERO),
+                    })
+                    .unwrap();
+            }
+        }
+
+        assert_eq!(last_persisted, Some(finalized));
     }
 
     #[test]

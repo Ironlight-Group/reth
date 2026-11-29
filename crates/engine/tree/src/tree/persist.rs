@@ -259,6 +259,17 @@ where
         }
     }
 
+    /// Caps a persistence target at the finalized block when
+    /// [`TreeConfig::persist_finalized_only`] is set. With no finalized block, nothing passes.
+    fn persist_cap(&self, target: u64) -> u64 {
+        if !self.config.persist_finalized_only() {
+            return target
+        }
+        let finalized =
+            self.canonical_in_memory_state.get_finalized_num_hash().map_or(0, |f| f.number);
+        target.min(finalized)
+    }
+
     /// Returns the blocks and frontiers for the next persistence cycle, if one should start.
     ///
     /// Threshold persistence honors the normal scheduling gates and retains the configured
@@ -278,7 +289,10 @@ where
         let canonical_head_number = self.state.tree_state.canonical_block_number();
 
         let (new_db_tip, new_partial_state_trie) = match target {
-            PersistTarget::Head => (canonical_head_number, canonical_head_number),
+            PersistTarget::Head => {
+                let new_db_tip = self.persist_cap(canonical_head_number).max(prev_db_tip);
+                (new_db_tip, new_db_tip.max(prev_partial_state_trie))
+            }
             PersistTarget::Persisted => {
                 // Catch-up persistence is the transition into pipeline sync, so it deliberately
                 // runs while backfill is pending and bypasses the normal threshold gates.
@@ -301,8 +315,9 @@ where
                     return None
                 }
 
-                let new_db_tip =
-                    canonical_head_number.saturating_sub(self.config.memory_block_buffer_target());
+                let new_db_tip = self.persist_cap(
+                    canonical_head_number.saturating_sub(self.config.memory_block_buffer_target()),
+                );
                 if new_db_tip <= prev_db_tip {
                     return None
                 }
