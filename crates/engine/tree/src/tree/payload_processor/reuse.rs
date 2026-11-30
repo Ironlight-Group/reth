@@ -28,14 +28,15 @@ use alloy_primitives::{
 use dashmap::DashMap;
 use derive_where::derive_where;
 use evm2::{
+    account_key,
     bytecode::Bytecode,
     evm::{
         AccountChanges, AccountInfo, Database, Db, DbResult, DynDatabase, PendingState, StorageSlot,
     },
     interpreter::{op, InstrStop, Interpreter, Message, MessageKind, MessageResult},
     utils::WordExt,
-    AccountKey, EvmFeatures, EvmTypes, Inspector, InspectorConfig, OpcodeSet, TxResultWithState,
-    Version, WordIndex,
+    word_index, AccountKey, EvmFeatures, EvmTypes, Inspector, InspectorConfig, OpcodeSet,
+    StorageKey, TxResultWithState, Version, WordIndex,
 };
 use parking_lot::{Mutex, RwLock};
 use std::{
@@ -421,6 +422,8 @@ struct StorageRead {
     address: AccountKey,
     slot: WordIndex,
     value: U256,
+    /// Whether the slot was read from the predicted state.
+    predicted: bool,
 }
 
 /// Database reads of a speculative transaction execution.
@@ -508,9 +511,12 @@ impl ReadSet {
         self.accounts.iter().all(|read| match predicted.account(read.address, index) {
             Some(account) => read.compare(account.as_ref()) != AccountMatch::Differs,
             None => !read.predicted,
+        }) && self.storage.iter().all(|read| {
+            match predicted.storage(read.address, read.slot, index) {
+                Some(value) => value == read.value,
+                None => !read.predicted,
+            }
         })
-        // Storage is keyed by account id, which the address-keyed predicted state cannot
-        // answer for, so no storage read is ever predicted.
     }
 }
 
@@ -536,9 +542,10 @@ type Writes<T> = Vec<(usize, T)>;
 pub(super) struct PredictedState {
     /// Accounts, `None` if destroyed.
     accounts: DashMap<Address, Writes<Option<AccountInfo>>, DefaultHashBuilder>,
-    storage: DashMap<(Address, U256), Writes<U256>, DefaultHashBuilder>,
+    /// Storage words, keyed like the database's storage.
+    storage: DashMap<StorageKey, Writes<U256>, DefaultHashBuilder>,
     /// Transactions that cleared an account's storage by creating or destroying it.
-    cleared: DashMap<Address, Writes<()>, DefaultHashBuilder>,
+    cleared: DashMap<AccountKey, Writes<()>, DefaultHashBuilder>,
     /// Bytecode deployed by predicted writes.
     code: DashMap<B256, Bytecode, DefaultHashBuilder>,
     /// Number of actual execution or rebased account updates published by block execution.
@@ -556,6 +563,20 @@ impl PredictedState {
     fn account(&self, address: Address, index: usize) -> Option<Option<AccountInfo>> {
         let writes = self.accounts.get(&address)?;
         latest(&writes, index).map(|(_, account)| account.clone())
+    }
+
+    /// Returns the latest storage value predicted before the transaction at `index`.
+    fn storage(&self, account: AccountKey, word: WordIndex, index: usize) -> Option<U256> {
+        let cleared = self.cleared.get(&account).and_then(|w| latest(&w, index).map(|(i, _)| *i));
+        let written = self
+            .storage
+            .get(&StorageKey::new(account, word))
+            .and_then(|w| latest(&w, index).copied());
+        match (written, cleared) {
+            (Some((written, value)), Some(cleared)) if written >= cleared => Some(value),
+            (_, Some(_)) => Some(U256::ZERO),
+            (written, None) => written.map(|(_, value)| value),
+        }
     }
 
     /// Returns predicted bytecode by its hash.
@@ -595,8 +616,13 @@ impl PredictedState {
                 continue
             }
             let address = account.address;
+            let storage_account = account_key(&address);
             if account.storage.wiped || account.created || account.current.is_none() {
-                write(&mut self.cleared.entry(address).or_default(), index, publish.then_some(()));
+                write(
+                    &mut self.cleared.entry(storage_account).or_default(),
+                    index,
+                    publish.then_some(()),
+                );
             }
             write(
                 &mut self.accounts.entry(address).or_default(),
@@ -610,8 +636,13 @@ impl PredictedState {
                 if (account.storage.wiped && !value.value.current.is_zero()) ||
                     (!account.storage.wiped && value.value.original != value.value.current)
                 {
+                    let word = word_index(&slot)
+                        .expect("the state overlay refuses slots past the last storage word");
                     write(
-                        &mut self.storage.entry((address, slot)).or_default(),
+                        &mut self
+                            .storage
+                            .entry(StorageKey::new(storage_account, word))
+                            .or_default(),
                         index,
                         publish.then_some(value.value.current),
                     );
@@ -900,9 +931,23 @@ impl<DB: Database> Database for RecordingDb<DB> {
     }
 
     fn get_storage(&mut self, address: &AccountKey, key: &WordIndex) -> DbResult<U256> {
-        let value = self.inner.get_storage(address, key)?;
-        if let Some(reads) = &mut self.recording.0.borrow_mut().reads {
-            reads.storage.push(StorageRead { address: *address, slot: *key, value });
+        let mut state = self.recording.0.borrow_mut();
+        let predicted = state
+            .predicted
+            .as_ref()
+            .and_then(|(state, index)| state.storage(*address, *key, *index));
+        let is_predicted = predicted.is_some();
+        let value = match predicted {
+            Some(value) => value,
+            None => self.inner.get_storage(address, key)?,
+        };
+        if let Some(reads) = &mut state.reads {
+            reads.storage.push(StorageRead {
+                address: *address,
+                slot: *key,
+                value,
+                predicted: is_predicted,
+            });
         }
         Ok(value)
     }
@@ -1528,23 +1573,15 @@ mod tests {
     #[test]
     fn reuses_predicted_writes() {
         let txs = [tx(1, 0, COUNTER, 1), tx(2, 0, COUNTER, 1), tx(1, 1, COUNTER, 1)];
-        // Storage reads are not predicted, so results that read a counter slot an earlier
-        // transaction wrote are stale.
-        let expected = [Ok(()), Err(ReuseMiss::Stale), Err(ReuseMiss::Stale)];
-        assert_eq!(reuse(&txs), expected);
+        assert_eq!(reuse(&txs), [Ok(()), Ok(()), Ok(())]);
         // Results executed before the transactions they depend on are executed again.
-        assert_eq!(reuse_in(&txs, &[2, 1, 0], true), expected);
+        assert_eq!(reuse_in(&txs, &[2, 1, 0], true), [Ok(()), Ok(()), Ok(())]);
     }
 
     #[test]
     fn refreshes_against_executed_writes() {
         let txs = [tx(1, 0, COUNTER, 1), tx(2, 0, COUNTER, 1), tx(1, 1, sender(3), 1)];
-        // The second transaction read the counter slot before the first wrote it; storage reads
-        // are not predicted, so its result is stale.
-        assert_eq!(
-            reuse_in(&txs, &[1, 2], true),
-            [Err(ReuseMiss::Missing), Err(ReuseMiss::Stale), Ok(())]
-        );
+        assert_eq!(reuse_in(&txs, &[1, 2], true), [Err(ReuseMiss::Missing), Ok(()), Ok(())]);
     }
 
     #[test]
