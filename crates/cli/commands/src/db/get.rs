@@ -1,4 +1,5 @@
-use alloy_primitives::{hex, Address, BlockHash, B256};
+use super::account::parse_u32;
+use alloy_primitives::{hex, Address, BlockHash};
 use clap::Parser;
 use reth_db::{
     static_file::{
@@ -10,7 +11,7 @@ use reth_db::{
 use reth_db_api::{
     cursor::{DbCursorRO, DbDupCursorRO},
     database::Database,
-    models::{storage_sharded_key::StorageShardedKey, ShardedKey},
+    models::{storage_sharded_key::StorageShardedKey, BlockNumberAddress, ShardedKey},
     table::{Compress, Decompress, DupSort, Table},
     tables,
     transaction::DbTx,
@@ -19,7 +20,7 @@ use reth_db_api::{
 use reth_db_common::DbTool;
 use reth_node_api::{HeaderTy, ReceiptTy, TxTy};
 use reth_node_builder::NodeTypesWithDB;
-use reth_primitives_traits::{ValueWithSubKey, WordIndex};
+use reth_primitives_traits::{account_key, AccountKey, StorageEntry, ValueWithSubKey, WordIndex};
 use reth_provider::{
     providers::ProviderNodeTypes, ChangeSetReader, RocksDBProviderFactory,
     StaticFileProviderFactory,
@@ -69,9 +70,20 @@ enum Subcommand {
         #[arg(value_parser = maybe_json_value_parser)]
         key: String,
 
-        /// The subkey to get content for, for example address in changeset
+        /// The subkey to get content for, for example address in changeset.
+        ///
+        /// For storage-changesets this is a word index (decimal or 0x-prefixed hex).
         #[arg(value_parser = maybe_json_value_parser)]
         subkey: Option<String>,
+
+        /// Storage-changesets account address. KEY is then a block number.
+        #[arg(long, conflicts_with = "id")]
+        address: Option<Address>,
+
+        /// Storage-changesets raw account id (decimal or 0x-prefixed hex). KEY is then a block
+        /// number.
+        #[arg(long, value_parser = parse_u32)]
+        id: Option<AccountKey>,
 
         /// Output bytes instead of human-readable decoded value
         #[arg(long)]
@@ -82,30 +94,35 @@ enum Subcommand {
     /// For history tables (accounts-history, storages-history), you can pass a plain address
     /// instead of a full JSON ShardedKey. Use --block to query a specific block number
     /// (seeks to the shard containing that block), or --all-shards to list all shards for
-    /// the address.
+    /// the address. For storages-history, --id names the account by raw id instead.
     ///
     /// Examples:
     ///   reth db get rocksdb accounts-history 0xdBBE3D8c2d2b22A2611c5A94A9a12C2fCD49Eb29
     ///   reth db get rocksdb accounts-history 0xdBBE...Eb29 --block 1000000
     ///   reth db get rocksdb accounts-history 0xdBBE...Eb29 --all-shards
-    ///   reth db get rocksdb storages-history 0xdBBE...Eb29 --storage-key 0x0000...0003
+    ///   reth db get rocksdb storages-history 0xdBBE...Eb29 --storage-key 3
+    ///   reth db get rocksdb storages-history --id 0xff --storage-key 0x03
     Rocksdb {
         /// The RocksDB table
         #[arg(value_enum)]
         table: RocksDbTable,
 
         /// The key to get content for. For history tables, this can be a plain address.
-        #[arg(value_parser = maybe_json_value_parser)]
-        key: String,
+        #[arg(value_parser = maybe_json_value_parser, required_unless_present = "id")]
+        key: Option<String>,
+
+        /// Storages-history raw account id (decimal or 0x-prefixed hex), in place of KEY.
+        #[arg(long, value_parser = parse_u32, conflicts_with = "key")]
+        id: Option<AccountKey>,
 
         /// Target block number for history tables. Seeks to the shard containing this block.
         /// Defaults to the latest shard if not specified.
         #[arg(long)]
         block: Option<u64>,
 
-        /// Storage key for storages-history table lookups.
-        #[arg(long)]
-        storage_key: Option<String>,
+        /// Word index for storages-history lookups (decimal or 0x-prefixed hex). Defaults to 0.
+        #[arg(long, value_parser = parse_u32)]
+        storage_key: Option<WordIndex>,
 
         /// List all shards for the given key (history tables only).
         #[arg(long)]
@@ -135,44 +152,34 @@ impl Command {
             Subcommand::Mdbx { table, key, subkey, end_key, end_subkey, raw } => {
                 table.view(&GetValueViewer { tool, key, subkey, end_key, end_subkey, raw })?
             }
-            Subcommand::Rocksdb { table, key, block, storage_key, all_shards, raw } => {
-                get_rocksdb(tool, table, &key, block, storage_key.as_deref(), all_shards, raw)?;
+            Subcommand::Rocksdb { table, key, id, block, storage_key, all_shards, raw } => {
+                let history = HistoryArgs { block, storage_key, all_shards, raw };
+                get_rocksdb(tool, table, key.as_deref(), id, history)?;
             }
-            Subcommand::StaticFile { segment, key, subkey, raw } => {
+            Subcommand::StaticFile { segment, key, subkey, address, id, raw } => {
+                let account = address.as_ref().map(account_key).or(id);
+                if account.is_some() && segment != StaticFileSegment::StorageChangeSets {
+                    eyre::bail!("--address and --id are only supported for storage-changesets");
+                }
                 if let StaticFileSegment::StorageChangeSets = segment {
-                    let storage_key = subkey
-                        .as_deref()
-                        .map(table_subkey::<tables::StorageChangeSets>)
-                        .transpose()?;
-                    let key = table_key::<tables::StorageChangeSets>(&key)?;
+                    let word = subkey.as_deref().map(parse_u32).transpose()?;
+                    let (block, account) = match account {
+                        Some(account) => (table_key::<tables::Headers>(&key)?, Some(account)),
+                        None => {
+                            let key = table_key::<tables::StorageChangeSets>(&key)?;
+                            (key.block_number(), word.map(|_| key.address()))
+                        }
+                    };
 
                     let provider = tool.provider_factory.static_file_provider();
-
-                    if let Some(storage_key) = storage_key {
-                        let entry = provider.get_storage_before_block(
-                            key.block_number(),
-                            key.address(),
-                            storage_key,
-                        )?;
-
-                        if let Some(entry) = entry {
-                            let se: reth_primitives_traits::StorageEntry = entry;
-                            println!("{}", serde_json::to_string_pretty(&se)?);
-                        } else {
-                            error!(target: "reth::cli", "No content for the given table key.");
-                        }
-                        return Ok(());
+                    let rows = storage_changeset_rows(&provider, block, account, word)?;
+                    if word.is_none() {
+                        println!("{}", serde_json::to_string_pretty(&rows)?);
+                    } else if let Some((_, entry)) = rows.first() {
+                        println!("{}", serde_json::to_string_pretty(entry)?);
+                    } else {
+                        error!(target: "reth::cli", "No content for the given table key.");
                     }
-
-                    let changesets = provider.storage_changeset(key.block_number())?;
-                    let serializable: Vec<_> = changesets
-                        .into_iter()
-                        .map(|(addr, entry)| {
-                            let se: reth_primitives_traits::StorageEntry = entry;
-                            (addr, se)
-                        })
-                        .collect();
-                    println!("{}", serde_json::to_string_pretty(&serializable)?);
                     return Ok(());
                 }
 
@@ -303,17 +310,50 @@ impl Command {
     }
 }
 
+/// Returns the storage changeset rows of `block`, narrowed to `account` and then to `word` when
+/// given. A `word` without an `account` is ignored.
+fn storage_changeset_rows(
+    provider: &impl StorageChangeSetReader,
+    block: u64,
+    account: Option<AccountKey>,
+    word: Option<WordIndex>,
+) -> eyre::Result<Vec<(BlockNumberAddress, StorageEntry)>> {
+    if let (Some(account), Some(word)) = (account, word) {
+        let entry = provider.get_storage_before_block(block, account, word)?;
+        return Ok(entry.map(|entry| ((block, account).into(), entry)).into_iter().collect());
+    }
+    let mut rows = provider.storage_changeset(block)?;
+    rows.retain(|(key, _)| account.is_none_or(|account| key.address() == account));
+    Ok(rows)
+}
+
+/// The `reth db get rocksdb` options for history tables.
+#[derive(Debug, Clone, Copy)]
+struct HistoryArgs {
+    block: Option<u64>,
+    storage_key: Option<WordIndex>,
+    all_shards: bool,
+    raw: bool,
+}
+
 /// Gets a value from a RocksDB table by key.
 fn get_rocksdb<N: ProviderNodeTypes>(
     tool: &DbTool<N>,
     table: RocksDbTable,
-    key: &str,
-    block: Option<u64>,
-    storage_key: Option<&str>,
-    all_shards: bool,
-    raw: bool,
+    key: Option<&str>,
+    id: Option<AccountKey>,
+    history: HistoryArgs,
 ) -> eyre::Result<()> {
     let rocksdb = tool.provider_factory.rocksdb_provider();
+    let HistoryArgs { block, storage_key, all_shards, raw } = history;
+
+    if let RocksDbTable::StoragesHistory = table {
+        return get_rocksdb_storage_history(&rocksdb, key, id, history);
+    }
+    if id.is_some() {
+        eyre::bail!("--id is only supported for storages-history");
+    }
+    let key = key.expect("clap requires KEY without --id");
 
     match table {
         RocksDbTable::TransactionHashNumbers => {
@@ -330,9 +370,7 @@ fn get_rocksdb<N: ProviderNodeTypes>(
             }
             get_rocksdb_account_history(&rocksdb, key, block, all_shards, raw)
         }
-        RocksDbTable::StoragesHistory => {
-            get_rocksdb_storage_history(&rocksdb, key, storage_key, block, all_shards, raw)
-        }
+        RocksDbTable::StoragesHistory => unreachable!("handled above"),
     }
 }
 
@@ -420,75 +458,86 @@ fn get_rocksdb_account_history(
 
 /// Gets storage history from RocksDB with ergonomic key parsing.
 ///
-/// Accepts a plain address + optional `--storage-key` and uses seek.
+/// Accepts a plain address or a raw account id, plus an optional `--storage-key` word index, and
+/// uses seek.
 fn get_rocksdb_storage_history(
     rocksdb: &reth_provider::providers::RocksDBProvider,
-    key: &str,
-    storage_key: Option<&str>,
-    block: Option<u64>,
-    all_shards: bool,
-    raw: bool,
+    key: Option<&str>,
+    id: Option<AccountKey>,
+    history: HistoryArgs,
 ) -> eyre::Result<()> {
-    match parse_address(key) {
-        Ok(address) => {
-            let storage_key: WordIndex = storage_key
-                .map(|s| s.trim_matches('"').parse::<B256>())
-                .transpose()
-                .map_err(|e| eyre::eyre!("failed to parse storage key: {e}"))?
-                .unwrap_or_default()
-                .into();
-            let block_number = block.unwrap_or(u64::MAX);
-            let seek_key = StorageShardedKey::new(address, storage_key, block_number);
+    let HistoryArgs { block, storage_key, all_shards, raw } = history;
+    let account = match (id, key) {
+        (Some(id), _) => id,
+        (None, Some(key)) => match parse_address(key) {
+            Ok(address) => account_key(&address),
+            Err(e) if looks_like_address(key) => return Err(e),
+            Err(_) => {
+                if all_shards || block.is_some() || storage_key.is_some() {
+                    return Err(eyre::eyre!(
+                        "--block, --all-shards, and --storage-key require a plain address or --id, not a JSON key"
+                    ));
+                }
+                return get_rocksdb_table::<tables::StoragesHistory>(rocksdb, key, raw);
+            }
+        },
+        (None, None) => unreachable!("clap requires KEY or --id"),
+    };
 
-            if all_shards {
-                let start = StorageShardedKey::new(address, storage_key, 0);
-                let iter = rocksdb.iter_from::<tables::StoragesHistory>(start)?;
-                for result in iter {
-                    let (k, v) = result?;
-                    if k.address != address || k.sharded_key.key != storage_key {
-                        break;
-                    }
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&serde_json::json!({
-                            "highest_block_number": k.sharded_key.highest_block_number,
-                            "value": v,
-                        }))?
-                    );
-                }
-            } else {
-                let mut iter = rocksdb.iter_from::<tables::StoragesHistory>(seek_key)?;
-                match iter.next() {
-                    Some(Ok((k, v)))
-                        if k.address == address && k.sharded_key.key == storage_key =>
-                    {
-                        if raw {
-                            let raw_val = rocksdb.get_raw::<tables::StoragesHistory>(k)?;
-                            if let Some(bytes) = raw_val {
-                                println!("{}", hex::encode_prefixed(&bytes));
-                            }
-                        } else {
-                            println!("{}", serde_json::to_string_pretty(&v)?);
-                        }
-                    }
-                    Some(Err(e)) => return Err(e.into()),
-                    _ => {
-                        error!(target: "reth::cli", "No content for the given table key.");
-                    }
-                }
+    let shards = storage_history_shards(
+        rocksdb,
+        account,
+        storage_key.unwrap_or_default(),
+        block,
+        all_shards,
+    )?;
+    if shards.is_empty() {
+        error!(target: "reth::cli", "No content for the given table key.");
+    }
+    for (k, v) in shards {
+        if all_shards {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "highest_block_number": k.sharded_key.highest_block_number,
+                    "value": v,
+                }))?
+            );
+        } else if raw {
+            if let Some(bytes) = rocksdb.get_raw::<tables::StoragesHistory>(k)? {
+                println!("{}", hex::encode_prefixed(&bytes));
             }
-            Ok(())
-        }
-        Err(e) if looks_like_address(key) => Err(e),
-        Err(_) => {
-            if all_shards || block.is_some() || storage_key.is_some() {
-                return Err(eyre::eyre!(
-                    "--block, --all-shards, and --storage-key require a plain address, not a JSON key"
-                ));
-            }
-            get_rocksdb_table::<tables::StoragesHistory>(rocksdb, key, raw)
+        } else {
+            println!("{}", serde_json::to_string_pretty(&v)?);
         }
     }
+    Ok(())
+}
+
+/// Returns the storages-history shards of one word: every shard with `all_shards`, else the shard
+/// that holds `block` (the latest shard without one).
+fn storage_history_shards(
+    rocksdb: &reth_provider::providers::RocksDBProvider,
+    account: AccountKey,
+    word: WordIndex,
+    block: Option<u64>,
+    all_shards: bool,
+) -> eyre::Result<Vec<(StorageShardedKey, <tables::StoragesHistory as Table>::Value)>> {
+    let from = if all_shards { 0 } else { block.unwrap_or(u64::MAX) };
+    let iter = rocksdb
+        .iter_from::<tables::StoragesHistory>(StorageShardedKey::new(account, word, from))?;
+    let mut shards = Vec::new();
+    for result in iter {
+        let (k, v) = result?;
+        if k.address != account || k.sharded_key.key != word {
+            break;
+        }
+        shards.push((k, v));
+        if !all_shards {
+            break;
+        }
+    }
+    Ok(shards)
 }
 
 /// Gets a value from a specific RocksDB table by exact key and prints it.
@@ -695,9 +744,10 @@ mod tests {
     use alloy_primitives::{address, b256, U256};
     use clap::{Args, Parser};
     use reth_db_api::{
-        models::{storage_sharded_key::StorageShardedKey, ShardedKey},
+        models::{storage_sharded_key::StorageShardedKey, ShardedKey, StorageBeforeTx},
         AccountsHistory, HashedAccounts, Headers, StageCheckpoints, StoragesHistory,
     };
+    use reth_provider::StaticFileWriter;
 
     /// A helper type to parse Args more easily
     #[derive(Parser)]
@@ -729,12 +779,8 @@ mod tests {
     #[test]
     fn parse_json_key_args() {
         assert_eq!(
-            table_key::<StoragesHistory>(r#"{ "address": "0x01957911244e546ce519fbac6f798958fafadb41", "sharded_key": { "key": "0x0000000000000000000000000000000000000000000000000000000000000003", "highest_block_number": 18446744073709551615 } }"#).unwrap(),
-            StorageShardedKey::new(
-                address!("0x01957911244e546ce519fbac6f798958fafadb41"),
-                U256::from(3),
-                18446744073709551615
-            )
+            table_key::<StoragesHistory>(r#"{ "address": 4210744129, "sharded_key": { "key": 3, "highest_block_number": 18446744073709551615 } }"#).unwrap(),
+            StorageShardedKey::new(0xfafadb41, 3, 18446744073709551615)
         );
     }
 
@@ -747,5 +793,127 @@ mod tests {
                 18446744073709551615
             )
         );
+    }
+
+    #[test]
+    fn storages_history_by_address_or_id() {
+        let address = address!("0x00000000000000000000000000000000deadbeef");
+        let id = account_key(&address);
+        let factory = reth_provider::test_utils::create_test_provider_factory();
+        let rocksdb = factory.rocksdb_provider();
+        for (account, word, highest, blocks) in [
+            (id, 7, 10, vec![1, 10]),
+            (id, 7, u64::MAX, vec![20, 30]),
+            (id, 8, u64::MAX, vec![2]),
+            (id + 1, 7, u64::MAX, vec![3]),
+        ] {
+            let list = reth_db_api::models::IntegerList::new(blocks).unwrap();
+            rocksdb
+                .put::<StoragesHistory>(StorageShardedKey::new(account, word, highest), &list)
+                .unwrap();
+        }
+        let shards = |args: &[&str]| {
+            let cli = CommandParser::<Command>::try_parse_from(
+                ["db-get", "rocksdb", "storages-history"].into_iter().chain(args.iter().copied()),
+            )
+            .unwrap();
+            let Subcommand::Rocksdb { key, id, block, storage_key, all_shards, .. } =
+                cli.args.subcommand
+            else {
+                panic!("rocksdb subcommand")
+            };
+            let account = id.unwrap_or_else(|| account_key(&parse_address(&key.unwrap()).unwrap()));
+            storage_history_shards(
+                &rocksdb,
+                account,
+                storage_key.unwrap_or_default(),
+                block,
+                all_shards,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|(k, v)| (k.sharded_key.highest_block_number, v.iter().collect::<Vec<_>>()))
+            .collect::<Vec<_>>()
+        };
+
+        let latest = vec![(u64::MAX, vec![20, 30])];
+        assert_eq!(shards(&[&address.to_string(), "--storage-key", "7"]), latest);
+        assert_eq!(shards(&["--id", "3735928559", "--storage-key", "0x07"]), latest);
+        assert_eq!(
+            shards(&["--id", "0xdeadbeef", "--storage-key", "7", "--block", "5"]),
+            vec![(10, vec![1, 10])]
+        );
+        assert_eq!(
+            shards(&["--id", "0xdeadbeef", "--storage-key", "7", "--all-shards"]),
+            vec![(10, vec![1, 10]), (u64::MAX, vec![20, 30])]
+        );
+        assert_eq!(shards(&["--id", "0xdeadbeef", "--storage-key", "9"]), vec![]);
+    }
+
+    #[test]
+    fn rocksdb_key_or_id() {
+        let parse = |args: &[&str]| {
+            CommandParser::<Command>::try_parse_from(
+                ["db-get", "rocksdb"].into_iter().chain(args.iter().copied()),
+            )
+        };
+        assert!(parse(&["storages-history"]).is_err());
+        assert!(parse(&[
+            "storages-history",
+            "0x00000000000000000000000000000000deadbeef",
+            "--id",
+            "1"
+        ])
+        .is_err());
+        assert!(parse(&["storages-history", "--id", "1", "--storage-key", "0x1"]).is_ok());
+    }
+
+    #[test]
+    fn storage_changesets_by_address_or_id() {
+        let address = address!("0x00000000000000000000000000000000deadbeef");
+        let id = account_key(&address);
+        let factory = reth_provider::test_utils::create_test_provider_factory();
+        let provider = factory.static_file_provider();
+        let change =
+            |address, key, value| StorageBeforeTx { address, key, value: U256::from(value) };
+        {
+            let mut writer = provider.latest_writer(StaticFileSegment::StorageChangeSets).unwrap();
+            writer.append_storage_changeset(vec![change(id, 1, 1)], 0).unwrap();
+            writer
+                .append_storage_changeset(
+                    vec![change(id, 7, 5), change(id, 8, 6), change(id + 1, 7, 9)],
+                    1,
+                )
+                .unwrap();
+            writer.commit().unwrap();
+        }
+        let rows = |args: &[&str]| {
+            let cli = CommandParser::<Command>::try_parse_from(
+                ["db-get", "static-file", "storage-change-sets"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap();
+            let Subcommand::StaticFile { key, subkey, address, id, .. } = cli.args.subcommand
+            else {
+                panic!("static-file subcommand")
+            };
+            let block = table_key::<Headers>(&key).unwrap();
+            let word = subkey.as_deref().map(parse_u32).transpose().unwrap();
+            storage_changeset_rows(&provider, block, address.as_ref().map(account_key).or(id), word)
+                .unwrap()
+                .into_iter()
+                .map(|(key, entry)| (key.address(), entry.key, entry.value.to::<u64>()))
+                .collect::<Vec<_>>()
+        };
+
+        let one = vec![(id, 7, 5)];
+        assert_eq!(rows(&["1", "7", "--address", &address.to_string()]), one);
+        assert_eq!(rows(&["1", "0x07", "--id", "0xdeadbeef"]), one);
+        let account = vec![(id, 7, 5), (id, 8, 6)];
+        assert_eq!(rows(&["1", "--address", &address.to_string()]), account);
+        assert_eq!(rows(&["1", "--id", "3735928559"]), account);
+        assert_eq!(rows(&["1"]).len(), 3);
+        assert_eq!(rows(&["0", "7", "--id", "0xdeadbeef"]), vec![]);
     }
 }

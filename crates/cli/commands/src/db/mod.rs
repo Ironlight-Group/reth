@@ -9,6 +9,7 @@ use std::{
     io::{self, Write},
     sync::Arc,
 };
+mod account;
 mod account_storage;
 mod checksum;
 mod clear;

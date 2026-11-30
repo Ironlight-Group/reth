@@ -1,11 +1,11 @@
-use alloy_primitives::{keccak256, Address};
+use super::account::{AccountArgs, AccountRef};
 use clap::Parser;
 use human_bytes::human_bytes;
 use reth_codecs::Compact;
 use reth_db_api::{cursor::DbDupCursorRO, database::Database, tables, transaction::DbTx};
 use reth_db_common::DbTool;
 use reth_node_builder::NodeTypesWithDB;
-use reth_storage_api::StorageSettingsCache;
+use reth_primitives_traits::AccountKey;
 use std::time::{Duration, Instant};
 use tracing::info;
 
@@ -15,119 +15,103 @@ const LOG_INTERVAL: Duration = Duration::from_secs(5);
 /// The arguments for the `reth db account-storage` command
 #[derive(Parser, Debug)]
 pub struct Command {
-    /// The account address to check storage for
-    address: Address,
+    #[command(flatten)]
+    account: AccountArgs,
 }
 
 impl Command {
     /// Execute `db account-storage` command
     pub fn execute<N: NodeTypesWithDB>(self, tool: &DbTool<N>) -> eyre::Result<()> {
-        let address = self.address;
-        let use_hashed_state = tool.provider_factory.cached_storage_settings().use_hashed_state();
+        let account = self.account.account();
+        let usage = storage_usage(tool, account)?;
 
-        let (slot_count, storage_size) = if use_hashed_state {
-            let hashed_address = keccak256(address);
-            tool.provider_factory.db_ref().view(|tx| {
-                let mut cursor = tx.cursor_dup_read::<tables::HashedStorages>()?;
-                let mut count = 0usize;
-                let mut total_value_bytes = 0usize;
-                let mut last_log = Instant::now();
-
-                let walker = cursor.walk_dup(Some(hashed_address), None)?;
-                for entry in walker {
-                    let (_, storage_entry) = entry?;
-                    count += 1;
-                    let mut buf = Vec::new();
-                    let entry_len = storage_entry.to_compact(&mut buf);
-                    total_value_bytes += entry_len;
-
-                    if last_log.elapsed() >= LOG_INTERVAL {
-                        info!(
-                            target: "reth::cli",
-                            address = %address,
-                            slots = count,
-                            key = %storage_entry.key,
-                            "Processing hashed storage slots"
-                        );
-                        last_log = Instant::now();
-                    }
-                }
-
-                let total_size = if count > 0 { 32 + total_value_bytes } else { 0 };
-
-                Ok::<_, eyre::Report>((count, total_size))
-            })??
-        } else {
-            tool.provider_factory.db_ref().view(|tx| {
-                let mut cursor = tx.cursor_dup_read::<tables::PlainStorageState>()?;
-                let mut count = 0usize;
-                let mut total_value_bytes = 0usize;
-                let mut last_log = Instant::now();
-
-                // Walk all storage entries for this address
-                let walker = cursor.walk_dup(Some(address), None)?;
-                for entry in walker {
-                    let (_, storage_entry) = entry?;
-                    count += 1;
-                    let mut buf = Vec::new();
-                    // StorageEntry encodes as: 32 bytes (key/subkey uncompressed) + compressed U256
-                    let entry_len = storage_entry.to_compact(&mut buf);
-                    total_value_bytes += entry_len;
-
-                    if last_log.elapsed() >= LOG_INTERVAL {
-                        info!(
-                            target: "reth::cli",
-                            address = %address,
-                            slots = count,
-                            key = %storage_entry.key,
-                            "Processing storage slots"
-                        );
-                        last_log = Instant::now();
-                    }
-                }
-
-                // Add 20 bytes for the Address key (stored once per account in dupsort)
-                let total_size = if count > 0 { 20 + total_value_bytes } else { 0 };
-
-                Ok::<_, eyre::Report>((count, total_size))
-            })??
-        };
-
-        let hashed_address = keccak256(address);
-
-        println!("Account: {address}");
-        println!("Hashed address: {hashed_address}");
-        println!("Storage slots: {slot_count}");
-        if use_hashed_state {
-            println!("Hashed storage size: {} (estimated)", human_bytes(storage_size as f64));
-        } else {
-            // Estimate hashed storage size: 32-byte B256 key instead of 20-byte Address
-            let hashed_size_estimate = if slot_count > 0 { storage_size + 12 } else { 0 };
-            let total_estimate = storage_size + hashed_size_estimate;
-            println!("Plain storage size: {} (estimated)", human_bytes(storage_size as f64));
-            println!(
-                "Hashed storage size: {} (estimated)",
-                human_bytes(hashed_size_estimate as f64)
-            );
-            println!("Total estimated size: {}", human_bytes(total_estimate as f64));
-        }
+        println!("Account: {account}");
+        println!("Storage words: {}", usage.words);
+        println!("Storage size: {} (estimated)", human_bytes(usage.bytes as f64));
 
         Ok(())
     }
 }
 
+/// The words an account holds in `PlainStorageState` and their encoded size.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StorageUsage {
+    words: usize,
+    bytes: usize,
+}
+
+fn storage_usage<N: NodeTypesWithDB>(
+    tool: &DbTool<N>,
+    account: AccountRef,
+) -> eyre::Result<StorageUsage> {
+    let id = account.id();
+    tool.provider_factory.db_ref().view(|tx| {
+        let mut cursor = tx.cursor_dup_read::<tables::PlainStorageState>()?;
+        let mut usage = StorageUsage::default();
+        let mut buf = Vec::new();
+        let mut last_log = Instant::now();
+
+        for entry in cursor.walk_dup(Some(id), None)? {
+            let (_, entry) = entry?;
+            usage.words += 1;
+            buf.clear();
+            // An entry encodes its word index uncompressed, then the compressed value.
+            usage.bytes += entry.to_compact(&mut buf);
+
+            if last_log.elapsed() >= LOG_INTERVAL {
+                info!(target: "reth::cli", id, words = usage.words, word = entry.key, "Processing storage words");
+                last_log = Instant::now();
+            }
+        }
+
+        // The dupsort table stores the account id once.
+        if usage.words > 0 {
+            usage.bytes += size_of::<AccountKey>();
+        }
+
+        Ok::<_, eyre::Report>(usage)
+    })?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::address;
+    use alloy_primitives::{address, U256};
+    use reth_db_api::transaction::DbTxMut;
+    use reth_primitives_traits::{account_key, StorageEntry};
+    use reth_provider::test_utils::create_test_provider_factory;
 
     #[test]
-    fn parse_address_arg() {
-        let cmd = Command::try_parse_from([
-            "account-storage",
-            "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
-        ])
-        .unwrap();
-        assert_eq!(cmd.address, address!("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"));
+    fn address_and_id_count_the_same_words() {
+        let address = address!("0x00000000000000000000000000000000deadbeef");
+        let id = account_key(&address);
+        let tool = DbTool::new(create_test_provider_factory()).unwrap();
+        tool.provider_factory
+            .db_ref()
+            .update(|tx| {
+                for word in [0, 7, u32::MAX] {
+                    let entry = StorageEntry { key: word, value: U256::from(word) + U256::from(1) };
+                    tx.put::<tables::PlainStorageState>(id, entry)?;
+                }
+                tx.put::<tables::PlainStorageState>(
+                    id + 1,
+                    StorageEntry { key: 0, value: U256::from(1) },
+                )
+            })
+            .unwrap()
+            .unwrap();
+
+        let by_address =
+            Command::try_parse_from(["account-storage", &address.to_string()]).unwrap();
+        let by_id = Command::try_parse_from(["account-storage", "--id", "0xdeadbeef"]).unwrap();
+        let by_address = storage_usage(&tool, by_address.account.account()).unwrap();
+        let by_id = storage_usage(&tool, by_id.account.account()).unwrap();
+
+        assert_eq!(by_address.words, 3);
+        assert!(by_address.bytes > 0);
+        assert_eq!(by_address, by_id);
+
+        let empty = storage_usage(&tool, AccountRef::Id(id + 2)).unwrap();
+        assert_eq!(empty, StorageUsage::default());
     }
 }

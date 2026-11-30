@@ -1,7 +1,6 @@
 //! `reth db migrate-v2` command for migrating v1 storage layout to v2.
 
 use crate::common::CliNodeTypes;
-use alloy_primitives::Address;
 use clap::Parser;
 use reth_db::{
     mdbx::{self, ffi},
@@ -16,6 +15,7 @@ use reth_db_api::{
     transaction::{DbTx, DbTxMut},
 };
 use reth_node_builder::NodeTypesWithDBAdapter;
+use reth_primitives_traits::AccountKey;
 use reth_provider::{
     providers::ProviderNodeTypes, BlockNumReader, DBProvider, DatabaseProviderFactory,
     MetadataProvider, MetadataWriter, ProviderFactory, PruneCheckpointReader,
@@ -193,7 +193,7 @@ impl Command {
         }
 
         let mut count = 0u64;
-        let mut walker = cursor.walk(Some((first_block, Address::ZERO).into()))?.peekable();
+        let mut walker = cursor.walk(Some((first_block, AccountKey::MIN).into()))?.peekable();
 
         for block in first_block..=tip {
             let mut entries = Vec::new();
