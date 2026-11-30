@@ -558,17 +558,6 @@ impl PredictedState {
         latest(&writes, index).map(|(_, account)| account.clone())
     }
 
-    /// Returns the latest storage value predicted before the transaction at `index`.
-    fn storage(&self, address: Address, slot: U256, index: usize) -> Option<U256> {
-        let cleared = self.cleared.get(&address).and_then(|w| latest(&w, index).map(|(i, _)| *i));
-        let written = self.storage.get(&(address, slot)).and_then(|w| latest(&w, index).copied());
-        match (written, cleared) {
-            (Some((written, value)), Some(cleared)) if written >= cleared => Some(value),
-            (_, Some(_)) => Some(U256::ZERO),
-            (written, None) => written.map(|(_, value)| value),
-        }
-    }
-
     /// Returns predicted bytecode by its hash.
     fn code(&self, code_hash: B256) -> Option<Bytecode> {
         self.code.get(&code_hash).map(|code| code.clone())
@@ -1425,7 +1414,7 @@ mod tests {
         fn get_code_by_hash(&mut self, _: &B256) -> DbResult<Bytecode> {
             Err(evm2::DatabaseError::new(ProviderError::BestBlockNotFound, true))
         }
-        fn get_storage(&mut self, _: &Address, _: &U256) -> DbResult<U256> {
+        fn get_storage(&mut self, _: &AccountKey, _: &WordIndex) -> DbResult<U256> {
             Err(evm2::DatabaseError::new(ProviderError::BestBlockNotFound, true))
         }
         fn get_block_hash(&mut self, _: &U256) -> DbResult<B256> {
@@ -1539,15 +1528,23 @@ mod tests {
     #[test]
     fn reuses_predicted_writes() {
         let txs = [tx(1, 0, COUNTER, 1), tx(2, 0, COUNTER, 1), tx(1, 1, COUNTER, 1)];
-        assert_eq!(reuse(&txs), [Ok(()), Ok(()), Ok(())]);
+        // Storage reads are not predicted, so results that read a counter slot an earlier
+        // transaction wrote are stale.
+        let expected = [Ok(()), Err(ReuseMiss::Stale), Err(ReuseMiss::Stale)];
+        assert_eq!(reuse(&txs), expected);
         // Results executed before the transactions they depend on are executed again.
-        assert_eq!(reuse_in(&txs, &[2, 1, 0], true), [Ok(()), Ok(()), Ok(())]);
+        assert_eq!(reuse_in(&txs, &[2, 1, 0], true), expected);
     }
 
     #[test]
     fn refreshes_against_executed_writes() {
         let txs = [tx(1, 0, COUNTER, 1), tx(2, 0, COUNTER, 1), tx(1, 1, sender(3), 1)];
-        assert_eq!(reuse_in(&txs, &[1, 2], true), [Err(ReuseMiss::Missing), Ok(()), Ok(())]);
+        // The second transaction read the counter slot before the first wrote it; storage reads
+        // are not predicted, so its result is stale.
+        assert_eq!(
+            reuse_in(&txs, &[1, 2], true),
+            [Err(ReuseMiss::Missing), Err(ReuseMiss::Stale), Ok(())]
+        );
     }
 
     #[test]
