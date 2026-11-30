@@ -2,9 +2,7 @@ use super::*;
 use crate::{
     persistence::PersistenceAction,
     tree::{
-        error::{
-            BlockAccessListDecodeError, InsertBlockError, InsertBlockErrorKind, InsertPayloadError,
-        },
+        error::{BlockAccessListDecodeError, InsertBlockError, InsertBlockErrorKind},
         payload_validator::{BasicEngineValidator, TreeCtx, ValidationOutcome},
         persist::PersistTarget,
         persistence_state::CurrentPersistenceAction,
@@ -13,7 +11,6 @@ use crate::{
 };
 use reth_storage_overlay::OverlayManager;
 
-use alloy_eip7928::bal::DecodedBal;
 use alloy_eips::{eip1898::BlockWithParent, NumHash};
 use alloy_primitives::{
     map::{B256Map, B256Set},
@@ -25,7 +22,6 @@ use alloy_rpc_types_engine::{
     ForkchoiceUpdateError,
 };
 use assert_matches::assert_matches;
-use evm2::evm::Bal as EvmBal;
 use futures::FutureExt as _;
 use reth_chain_state::{
     test_utils::TestBlockBuilder, ChainInfoHeaders, InMemoryState, NewCanonicalChain,
@@ -42,10 +38,7 @@ use reth_evm_ethereum::MockEvmConfig;
 use reth_network_p2p::full_block::SealedBlockWithAccessList;
 use reth_payload_builder::PayloadServiceCommand;
 use reth_primitives_traits::{Block as _, RecoveredBlock, SealedBlock, SealedHeader};
-use reth_provider::{
-    test_utils::MockEthProvider, BalStoreHandle, BlockExecutionOutput, HeaderProvider,
-    InMemoryBalStore, RawBal,
-};
+use reth_provider::{test_utils::MockEthProvider, BlockExecutionOutput, HeaderProvider};
 use reth_stages_api::ControlFlow;
 use reth_tasks::spawn_os_thread;
 use reth_trie_common::SortedTrieData;
@@ -1189,43 +1182,6 @@ fn test_disconnected_block() {
             missing_ancestor: sealed.parent_num_hash()
         })
     );
-}
-
-#[test]
-fn test_validated_payload_bal_is_inserted_into_store() {
-    let mut block_builder = TestBlockBuilder::eth();
-    let parent = block_builder.get_executed_block_with_number(1, B256::ZERO);
-    let child = block_builder.get_executed_block_with_number(2, parent.recovered_block().hash());
-    let child_block = child.recovered_block().clone_sealed_block();
-    let child_num_hash = child_block.num_hash();
-    let raw_bal = Bytes::from_static(&[0xc0]);
-
-    let mut test_harness = TestHarness::new(MAINNET.clone()).with_blocks(vec![parent]);
-    let bal_store = BalStoreHandle::new(InMemoryBalStore::default());
-    test_harness.tree.provider.bal_store = bal_store.clone();
-
-    let outcome = test_harness
-        .tree
-        .insert_block_or_payload(
-            child_block.block_with_parent(),
-            child,
-            |_, executed, _| {
-                // `raw_bal` is the empty-list RLP, so the empty evm2 BAL is its decoded value.
-                let bal = DecodedBal::with_raw_bal(
-                    Arc::new(EvmBal::default()),
-                    RawBal::from(raw_bal.clone()),
-                );
-                Ok::<_, InsertPayloadError<Block>>(ValidationOutput::new(
-                    executed.with_bal(Some(Arc::new(bal))),
-                    None,
-                ))
-            },
-            |_, executed| Ok(executed.recovered_block().clone_sealed_block().into()),
-        )
-        .unwrap();
-
-    assert_eq!(outcome, InsertPayloadOk::Inserted(BlockStatus::Valid));
-    assert_eq!(bal_store.get_by_hash(child_num_hash.hash).unwrap(), Some(raw_bal));
 }
 
 #[tokio::test]

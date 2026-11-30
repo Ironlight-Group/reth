@@ -5,8 +5,8 @@ use reth_errors::ProviderError;
 use reth_ethereum_primitives::EthPrimitives;
 use reth_primitives_traits::{FastInstant as Instant, NodePrimitives};
 use reth_provider::{
-    providers::ProviderNodeTypes, BalProvider, BlockExecutionWriter, BlockHashReader,
-    ChainStateBlockWriter, DBProvider, DatabaseProviderFactory, ProviderFactory, SaveBlocksInput,
+    providers::ProviderNodeTypes, BlockExecutionWriter, BlockHashReader, ChainStateBlockWriter,
+    DBProvider, DatabaseProviderFactory, ProviderFactory, SaveBlocksInput,
 };
 use reth_prune::{PrunerError, PrunerWithFactory};
 use reth_stages_api::{MetricEvent, MetricEventsSender};
@@ -176,11 +176,6 @@ where
 
         let start_time = Instant::now();
 
-        let canonical_blocks = input
-            .persist_rest_blocks()
-            .iter()
-            .map(|block| block.recovered_block().num_hash())
-            .collect::<Vec<_>>();
         let provider_rw = self.provider.database_provider_rw()?;
         let last_state_trie_block = if let Some(block) = input.state_trie_blocks().last() {
             // Newly written static-file headers are not readable until commit finalizes their
@@ -211,10 +206,6 @@ where
         }
 
         provider_rw.commit()?;
-        // BALs live outside the main database and are intentionally flushed last.
-        let _ = self.provider.bal_store().flush(&canonical_blocks).inspect_err(|err| {
-            warn!(target: "engine::persistence", last=?last_block, ?err, "Failed to flush BAL store");
-        });
         debug!(target: "engine::persistence", first=?first_block, last=?last_block, "Saved range of blocks");
 
         let elapsed = start_time.elapsed();
@@ -233,15 +224,7 @@ where
             let provider_rw = self.provider.database_provider_rw()?;
             let _ = self.pruner.run_with_provider(&provider_rw, block_number)?;
             provider_rw.commit()?;
-            let pruned_bals = self
-                .provider
-                .bal_store()
-                .prune(block_number)
-                .inspect_err(|err| {
-                    warn!(target: "engine::persistence", tip=?block_number, ?err, "Failed to prune BAL store");
-                })
-                .unwrap_or_default();
-            debug!(target: "engine::persistence", tip=?block_number, pruned_bals, "Finished pruning after saving blocks");
+            debug!(target: "engine::persistence", tip=?block_number, "Finished pruning after saving blocks");
             self.metrics.prune_before_duration_seconds.record(prune_start.elapsed());
         }
 
@@ -412,8 +395,7 @@ impl Drop for ServiceGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_eips::NumHash;
-    use alloy_primitives::{Address, BlockHash, BlockNumber, Bytes, B256, U256};
+    use alloy_primitives::{Address, B256, U256};
     use reth_chain_state::{test_utils::TestBlockBuilder, ExecutedBlock};
     use reth_db::{models::ShardedKey, tables, BlockNumberList};
     use reth_db_common::init::init_genesis;
@@ -421,12 +403,10 @@ mod tests {
     use reth_provider::{
         providers::{BlockchainProvider, ProviderFactoryBuilder, ReadOnlyConfig},
         test_utils::{create_test_provider_factory, MockNodeTypes},
-        AccountReader, BalConfig, BalStore, BalStoreHandle, ChainSpecProvider, HeaderProvider,
-        InMemoryBalStore, ProviderError, ProviderResult, RawBal, RocksDBBalStore,
-        RocksDBProviderFactory, StateProviderFactory, StorageSettingsCache,
+        AccountReader, ChainSpecProvider, HeaderProvider, ProviderError, RocksDBProviderFactory,
+        StateProviderFactory, StorageSettingsCache,
     };
     use reth_prune::Pruner;
-    use reth_prune_types::PruneMode;
     use tokio::sync::mpsc::unbounded_channel;
 
     fn default_persistence_handle() -> PersistenceHandle<EthPrimitives> {
@@ -456,57 +436,6 @@ mod tests {
     }
 
     #[test]
-    fn test_pruner_prunes_bal_store() {
-        reth_tracing::init_test_tracing();
-
-        let old_hash = B256::random();
-        let retained_hash = B256::random();
-        let old_bal = Bytes::from_static(b"old");
-        let retained_bal = Bytes::from_static(b"retained");
-        let bal_store = BalStoreHandle::new(InMemoryBalStore::new(
-            BalConfig::with_in_memory_retention(PruneMode::Before(2)),
-        ));
-
-        bal_store.insert(NumHash::new(1, old_hash), RawBal::new(old_bal)).unwrap();
-        bal_store
-            .insert(NumHash::new(2, retained_hash), RawBal::new(retained_bal.clone()))
-            .unwrap();
-
-        let provider = create_test_provider_factory().with_bal_store(bal_store.clone());
-        let (_finished_exex_height_tx, finished_exex_height_rx) =
-            tokio::sync::watch::channel(FinishedExExHeight::NoExExs);
-        let pruner =
-            Pruner::new_with_factory(provider.clone(), vec![], 0, 0, None, finished_exex_height_rx);
-        let (_db_service_tx, db_service_rx) = std::sync::mpsc::channel();
-        let (sync_metrics_tx, _sync_metrics_rx) = unbounded_channel();
-        let mut service = PersistenceService::new(provider, db_service_rx, pruner, sync_metrics_tx);
-
-        service.maybe_run_pruner(2).unwrap();
-
-        assert_eq!(
-            bal_store.get_by_hashes(&[old_hash, retained_hash]).unwrap(),
-            vec![None, Some(retained_bal)]
-        );
-    }
-
-    #[test]
-    fn test_pruner_ignores_bal_store_prune_error() {
-        reth_tracing::init_test_tracing();
-
-        let provider = create_test_provider_factory()
-            .with_bal_store(BalStoreHandle::new(FailingPruneBalStore));
-        let (_finished_exex_height_tx, finished_exex_height_rx) =
-            tokio::sync::watch::channel(FinishedExExHeight::NoExExs);
-        let pruner =
-            Pruner::new_with_factory(provider.clone(), vec![], 0, 0, None, finished_exex_height_rx);
-        let (_db_service_tx, db_service_rx) = std::sync::mpsc::channel();
-        let (sync_metrics_tx, _sync_metrics_rx) = unbounded_channel();
-        let mut service = PersistenceService::new(provider, db_service_rx, pruner, sync_metrics_tx);
-
-        service.maybe_run_pruner(2).unwrap();
-    }
-
-    #[test]
     fn test_remove_blocks_above_requires_tip_header() {
         let provider = create_test_provider_factory();
         init_genesis(&provider).unwrap();
@@ -523,23 +452,6 @@ mod tests {
             service.on_remove_blocks_above(1),
             Err(PersistenceError::ProviderError(ProviderError::HeaderNotFound(_)))
         ));
-    }
-
-    #[derive(Debug)]
-    struct FailingPruneBalStore;
-
-    impl BalStore for FailingPruneBalStore {
-        fn insert(&self, _num_hash: NumHash, _bal: RawBal) -> ProviderResult<()> {
-            Ok(())
-        }
-
-        fn prune(&self, _tip: BlockNumber) -> ProviderResult<usize> {
-            Err(ProviderError::other(std::io::Error::other("BAL store prune failed")))
-        }
-
-        fn get_by_hashes(&self, block_hashes: &[BlockHash]) -> ProviderResult<Vec<Option<Bytes>>> {
-            Ok(vec![None; block_hashes.len()])
-        }
     }
 
     #[test]
@@ -561,41 +473,6 @@ mod tests {
 
         assert_eq!(block_hash, result.last_block.hash);
         assert_eq!(result.last_state_trie_block, result.last_block);
-    }
-
-    #[test]
-    fn test_save_blocks_flushes_bal_store() {
-        reth_tracing::init_test_tracing();
-        let provider = create_test_provider_factory();
-        let bal_store = BalStoreHandle::new(RocksDBBalStore::new(provider.rocksdb_provider()));
-        let provider = provider.with_bal_store(bal_store);
-        init_genesis(&provider).unwrap();
-
-        let mut test_block_builder = TestBlockBuilder::eth();
-        let executed = test_block_builder.get_executed_block_with_number(1, B256::random());
-        let num_hash = executed.recovered_block().num_hash();
-        let raw_bal = Bytes::from_static(&[0xc0]);
-
-        provider.bal_store().insert(num_hash, RawBal::new(raw_bal.clone())).unwrap();
-
-        let (_finished_exex_height_tx, finished_exex_height_rx) =
-            tokio::sync::watch::channel(FinishedExExHeight::NoExExs);
-        let pruner =
-            Pruner::new_with_factory(provider.clone(), vec![], 5, 0, None, finished_exex_height_rx);
-        let (sync_metrics_tx, _sync_metrics_rx) = unbounded_channel();
-        let handle = PersistenceHandle::<EthPrimitives>::spawn_service(
-            provider.clone(),
-            pruner,
-            sync_metrics_tx,
-        );
-        let (tx, rx) = crossbeam_channel::bounded(1);
-
-        handle.save_blocks(full_save_input(vec![executed]), tx).unwrap();
-
-        let result = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("test timed out");
-        assert_eq!(result.last_block, num_hash);
-        let persisted_store = RocksDBBalStore::new(provider.rocksdb_provider());
-        assert_eq!(persisted_store.get_by_hash(num_hash.hash).unwrap(), Some(raw_bal));
     }
 
     #[test]

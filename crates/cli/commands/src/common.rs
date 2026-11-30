@@ -28,7 +28,7 @@ use reth_provider::{
         BlockchainProvider, NodeTypesForProvider, RocksDBProvider, StaticFileProvider,
         StaticFileProviderBuilder,
     },
-    BalStoreHandle, ProviderFactory, RocksDBBalStore, StaticFileProviderFactory, StorageSettings,
+    ProviderFactory, StaticFileProviderFactory, StorageSettings,
 };
 use reth_stages::{
     sets::DefaultStages,
@@ -198,14 +198,6 @@ impl<C: ChainSpecParser> EnvironmentArgs<C> {
     where
         C: ChainSpecParser<ChainSpec = N::ChainSpec>,
     {
-        let bal_store = self
-            .db
-            .balstore_cache_size
-            .map(|distance| {
-                RocksDBBalStore::with_buffer_retention_distance(rocksdb_provider.clone(), distance)
-            })
-            .unwrap_or_else(|| RocksDBBalStore::new(rocksdb_provider.clone()));
-        let bal_store = BalStoreHandle::new(bal_store);
         let factory = ProviderFactory::<NodeTypesWithDBAdapter<N, DatabaseEnv>>::new(
             db,
             self.chain.clone(),
@@ -215,8 +207,7 @@ impl<C: ChainSpecParser> EnvironmentArgs<C> {
             runtime,
         )?
         .with_prune_modes(config.prune.segments.clone())
-        .with_minimum_pruning_distance(config.prune.minimum_pruning_distance)
-        .with_bal_store(bal_store);
+        .with_minimum_pruning_distance(config.prune.minimum_pruning_distance);
 
         // Check for consistency between database and static files.
         if !access.skips_consistency_check() &&
