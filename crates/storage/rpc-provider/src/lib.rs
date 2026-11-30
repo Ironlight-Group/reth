@@ -1101,20 +1101,14 @@ where
     N: Network,
     Node: NodeTypes,
 {
+    /// Unsupported: `eth_getStorageAt` takes an address and a 32-byte slot, and an account id
+    /// names neither.
     fn storage(
         &self,
-        address: AccountKey,
-        storage_key: WordIndex,
+        _address: AccountKey,
+        _storage_key: WordIndex,
     ) -> Result<Option<U256>, ProviderError> {
-        self.block_on_async(async {
-            Ok(Some(
-                self.provider
-                    .get_storage_at(address, storage_key)
-                    .block_id(self.block_id)
-                    .await
-                    .map_err(ProviderError::other)?,
-            ))
-        })
+        Err(ProviderError::UnsupportedProvider)
     }
 
     fn account_code(&self, addr: &Address) -> Result<Option<Bytecode>, ProviderError> {
