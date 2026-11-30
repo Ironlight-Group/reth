@@ -122,8 +122,8 @@ fn set(key: U256, value: U256) -> Call {
 fn workload() -> Vec<Vec<Call>> {
     let eth = U256::from(ETH_TO_WEI);
     let increment: Call = (Some(COUNTER), U256::ZERO, INCREMENT_SELECTOR.into());
-    let high_key = U256::MAX;
-    let mid_key = U256::from(1) << 255;
+    let high_key = U256::from(u32::MAX);
+    let mid_key = U256::from(1u32 << 31);
     vec![
         // A new account, a first write and a word cleared to zero.
         vec![
@@ -295,8 +295,9 @@ fn run_save_blocks(settings: StorageSettings) -> eyre::Result<Factory> {
     Ok(factory)
 }
 
-fn word(value: impl Into<U256>) -> String {
-    format!("{:#066x}", value.into())
+/// Renders a 4-byte account id or word index as 8 hex digits.
+fn key4(value: u32) -> String {
+    format!("{value:#010x}")
 }
 
 /// Renders the logical rows of the plain state, changeset and history tables. Changesets and
@@ -323,7 +324,7 @@ fn dump_tables(factory: &Factory) -> eyre::Result<String> {
     writeln!(out, "\n[PlainStorageState] account word value")?;
     for row in tx.cursor_dup_read::<tables::PlainStorageState>()?.walk(None)? {
         let (account, entry) = row?;
-        writeln!(out, "{account} {} {}", word(entry.key), entry.value)?;
+        writeln!(out, "{} {} {}", key4(account), key4(entry.key), entry.value)?;
     }
 
     writeln!(out, "\n[Bytecodes] hash length")?;
@@ -353,8 +354,8 @@ fn dump_tables(factory: &Factory) -> eyre::Result<String> {
             out,
             "{} {} {} {}",
             key.block_number(),
-            key.address(),
-            word(entry.key),
+            key4(key.address()),
+            key4(entry.key),
             entry.value
         )?;
     }
@@ -387,8 +388,8 @@ fn dump_tables(factory: &Factory) -> eyre::Result<String> {
         writeln!(
             out,
             "{} {} {} {}",
-            key.address,
-            word(key.sharded_key.key),
+            key4(key.address),
+            key4(key.sharded_key.key),
             key.sharded_key.highest_block_number,
             blocks(list)
         )?;
