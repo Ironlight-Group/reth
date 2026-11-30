@@ -243,26 +243,34 @@ where
                 input.next_block_range_with_threshold(self.commit_threshold);
             let (from_block, to_block) = block_range.into_inner();
 
-            let tx = provider.tx_ref();
-            let mut changeset_cursor = tx.cursor_read::<tables::AccountChangeSets>()?;
-            let mut changed = BTreeSet::new();
-            let mut total_entries = 0u64;
-            let mut last_block = from_block;
+            let (changed, total_entries, last_block) =
+                if provider.cached_storage_settings().storage_v2 {
+                    // Storage v2 keeps changesets in static files, not MDBX. The provider reads
+                    // the whole range, so the entry limit does not apply.
+                    (provider.changed_accounts_with_range(from_block..=to_block)?, 0, to_block)
+                } else {
+                    let tx = provider.tx_ref();
+                    let mut changeset_cursor = tx.cursor_read::<tables::AccountChangeSets>()?;
+                    let mut changed = BTreeSet::new();
+                    let mut total_entries = 0u64;
+                    let mut last_block = from_block;
 
-            for entry in changeset_cursor.walk_range(from_block..=to_block)? {
-                let (block_number, account_before) = entry?;
+                    for entry in changeset_cursor.walk_range(from_block..=to_block)? {
+                        let (block_number, account_before) = entry?;
 
-                // Check the entry limit only at block boundaries so we never
-                // checkpoint mid-block (which would skip the remaining entries
-                // for that block on the next invocation).
-                if block_number != last_block && total_entries >= self.commit_entries {
-                    break;
-                }
+                        // Check the entry limit only at block boundaries so we never
+                        // checkpoint mid-block (which would skip the remaining entries
+                        // for that block on the next invocation).
+                        if block_number != last_block && total_entries >= self.commit_entries {
+                            break;
+                        }
 
-                last_block = block_number;
-                changed.insert(account_before.address);
-                total_entries += 1;
-            }
+                        last_block = block_number;
+                        changed.insert(account_before.address);
+                        total_entries += 1;
+                    }
+                    (changed, total_entries, last_block)
+                };
 
             let accounts = provider.basic_accounts(changed)?;
             provider.insert_account_for_hashing(accounts)?;

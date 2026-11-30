@@ -183,27 +183,35 @@ where
                 input.next_block_range_with_threshold(self.commit_threshold);
             let (from_block, to_block) = block_range.into_inner();
 
-            let mut changeset_cursor = tx.cursor_read::<tables::StorageChangeSets>()?;
-            let mut changed: BTreeMap<Address, BTreeSet<B256>> = BTreeMap::new();
-            let mut total_entries = 0u64;
-            let mut last_block = from_block;
+            let (changed, total_entries, last_block) =
+                if provider.cached_storage_settings().storage_v2 {
+                    // Storage v2 keeps changesets in static files, not MDBX. The provider reads
+                    // the whole range, so the entry limit does not apply.
+                    (provider.changed_storages_with_range(from_block..=to_block)?, 0, to_block)
+                } else {
+                    let mut changeset_cursor = tx.cursor_read::<tables::StorageChangeSets>()?;
+                    let mut changed: BTreeMap<Address, BTreeSet<B256>> = BTreeMap::new();
+                    let mut total_entries = 0u64;
+                    let mut last_block = from_block;
 
-            for entry in
-                changeset_cursor.walk_range(BlockNumberAddress::range(from_block..=to_block))?
-            {
-                let (BlockNumberAddress((block_number, address)), storage_entry) = entry?;
+                    for entry in changeset_cursor
+                        .walk_range(BlockNumberAddress::range(from_block..=to_block))?
+                    {
+                        let (BlockNumberAddress((block_number, address)), storage_entry) = entry?;
 
-                // Check the entry limit only at block boundaries so we never
-                // checkpoint mid-block (which would skip the remaining entries
-                // for that block on the next invocation).
-                if block_number != last_block && total_entries >= self.commit_entries {
-                    break;
-                }
+                        // Check the entry limit only at block boundaries so we never
+                        // checkpoint mid-block (which would skip the remaining entries
+                        // for that block on the next invocation).
+                        if block_number != last_block && total_entries >= self.commit_entries {
+                            break;
+                        }
 
-                last_block = block_number;
-                changed.entry(address).or_default().insert(storage_entry.key);
-                total_entries += 1;
-            }
+                        last_block = block_number;
+                        changed.entry(address).or_default().insert(storage_entry.key);
+                        total_entries += 1;
+                    }
+                    (changed, total_entries, last_block)
+                };
 
             let storages = provider.plain_state_storages(changed)?;
             provider.insert_storage_for_hashing(storages)?;

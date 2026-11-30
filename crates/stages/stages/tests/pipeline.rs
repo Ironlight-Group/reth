@@ -680,7 +680,6 @@ async fn run_pipeline_forward_and_unwind(
 ///
 /// This exercises both account and storage hashing/history stages.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "the hashing stages read changesets from MDBX, which storage v2 leaves empty, so the Merkle stage fails after an unwind; rbc-chain disables both"]
 async fn test_pipeline() -> eyre::Result<()> {
     run_pipeline_forward_and_unwind(None, 5, 2, false).await
 }
@@ -692,14 +691,12 @@ async fn test_pipeline() -> eyre::Result<()> {
 /// - Changesets are stored in static files with plain storage keys
 /// - History is stored in `RocksDB`
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "the hashing stages read changesets from MDBX, which storage v2 leaves empty, so the Merkle stage fails after an unwind; rbc-chain disables both"]
 async fn test_pipeline_v2() -> eyre::Result<()> {
     run_pipeline_forward_and_unwind(Some(StorageSettings::v2()), 5, 2, false).await
 }
 
 /// A fresh pipeline must finish the durable unwind before trusting Execution's checkpoint.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "the hashing stages read changesets from MDBX, which storage v2 leaves empty, so the Merkle stage fails after an unwind; rbc-chain disables both"]
 async fn interrupted_storage_v2_unwind_recovers() -> eyre::Result<()> {
     run_pipeline_forward_and_unwind(Some(StorageSettings::v2()), 5, 2, true).await
 }
