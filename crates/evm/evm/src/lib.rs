@@ -18,7 +18,7 @@ use alloy_eips::eip4895::Withdrawals;
 use alloy_primitives::{Address, Bytes, B256};
 use core::{error::Error, fmt::Debug};
 use reth_primitives_traits::{
-    BlockTy, HeaderTy, NodePrimitives, ReceiptTy, SealedBlock, SealedHeader, TxTy,
+    BlockTy, HeaderTy, NodePrimitives, ReceiptTy, RecoveredBlock, SealedBlock, SealedHeader, TxTy,
 };
 
 pub use evm2::{
@@ -363,29 +363,15 @@ pub trait ConfigureEvm: Clone + Debug + Send + Sync + Unpin {
         attributes: &Self::NextBlockEnvCtx,
     ) -> Result<EvmEnvFor<Self>, Self::Error>;
 
-    /// Returns the configured [`BlockExecutorFactory::ExecutionCtx`] for a given block.
+    /// Returns the configured [`BlockExecutorFactory::ExecutionCtx`] for a given block and its
+    /// recovered senders, in body order.
     fn context_for_block<'a>(
-        &self,
-        block: &'a SealedBlock<BlockTy<Self::Primitives>>,
-    ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error>
-    where
-        Self: 'a;
-
-    /// Returns the configured [`BlockExecutorFactory::ExecutionCtx`] for a given block whose
-    /// senders are already recovered, in body order.
-    ///
-    /// Defaults to [`ConfigureEvm::context_for_block`], ignoring `senders`.
-    fn context_for_block_with_senders<'a>(
         &self,
         block: &'a SealedBlock<BlockTy<Self::Primitives>>,
         senders: &'a [Address],
     ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error>
     where
-        Self: 'a,
-    {
-        let _ = senders;
-        self.context_for_block(block)
-    }
+        Self: 'a;
 
     /// Returns the configured [`BlockExecutorFactory::ExecutionCtx`] for `parent + 1`
     /// block.
@@ -519,14 +505,14 @@ pub trait ConfigureEvm: Clone + Debug + Send + Sync + Unpin {
     fn executor_for_block<'a, DB>(
         &'a self,
         db: DB,
-        block: &'a SealedBlock<BlockTy<Self::Primitives>>,
+        block: &'a RecoveredBlock<BlockTy<Self::Primitives>>,
     ) -> Result<crate::BlockExecutorFor<'a, Self>, Self::Error>
     where
         Self: 'a,
         DB: Database + 'a,
     {
         let evm = self.evm_for_block(db, block.header())?;
-        let ctx = self.context_for_block(block)?;
+        let ctx = self.context_for_block(block.sealed_block(), block.senders())?;
         Ok(self.block_executor_factory().create_executor(evm, ctx))
     }
 

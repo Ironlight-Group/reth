@@ -54,7 +54,7 @@ pub trait GetBlockAccessList: Trace + LoadBlock {
 
                 let db = StateProviderDatabase::new(state.into_evm_state_provider());
                 let mut executor = RpcNodeCore::evm_config(&eth_api)
-                    .executor_for_block(db, block.sealed_block())
+                    .executor_for_block(db, &block)
                     .map_err(RethError::other)
                     .map_err(Self::Error::from_eth_err)?;
                 executor.enable_block_access_list_builder();

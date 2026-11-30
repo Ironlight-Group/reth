@@ -1127,7 +1127,7 @@ where
         let evm_env = evm_config.evm_env(block.header()).map_err(BlockExecutionError::other)?;
         let evm = evm_config.block_executor_factory().evm_with_env(database, evm_env);
         let ctx = evm_config
-            .context_for_block_with_senders(block.sealed_block(), block.senders())
+            .context_for_block(block.sealed_block(), block.senders())
             .map_err(BlockExecutionError::other)?;
         let mut executor = evm_config.block_executor_factory().create_executor(evm, ctx);
         if block.header().block_access_list_hash().is_some() {

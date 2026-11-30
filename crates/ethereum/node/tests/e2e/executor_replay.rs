@@ -235,11 +235,12 @@ impl ConfigureEvm for SettlingEvmConfig {
     fn context_for_block<'a>(
         &self,
         block: &'a SealedBlock<Block>,
+        senders: &'a [Address],
     ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error>
     where
         Self: 'a,
     {
-        self.inner.context_for_block(block)
+        self.inner.context_for_block(block, senders)
     }
 
     fn context_for_next_block(
@@ -272,8 +273,9 @@ impl ConfigureEngineEvm<ExecutionData> for SettlingEvmConfig {
     fn context_for_payload<'a>(
         &self,
         payload: &'a ExecutionData,
+        senders: &'a [Address],
     ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error> {
-        self.inner.context_for_payload(payload)
+        self.inner.context_for_payload(payload, senders)
     }
 
     fn tx_iterator_for_payload(

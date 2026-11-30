@@ -455,6 +455,7 @@ where
     fn context_for_block<'a>(
         &self,
         block: &'a SealedBlock<Block>,
+        _senders: &'a [Address],
     ) -> Result<EthBlockExecutionCtx<'a>, Self::Error>
     where
         Self: 'a,
@@ -555,6 +556,7 @@ where
     fn context_for_payload<'a>(
         &self,
         payload: &'a ExecutionData,
+        _senders: &'a [Address],
     ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error> {
         Ok(EthBlockExecutionCtx {
             tx_count_hint: Some(payload.payload.transactions().len()),

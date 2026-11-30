@@ -269,6 +269,7 @@ where
             candidate_transactions = reorg_target.into_body().into_transactions();
         }
     };
+    let senders = reorg_target.body().recover_signers().map_err(RethError::other)?;
     let reorg_target_parent = provider
         .sealed_header_by_hash(reorg_target.header().parent_hash())?
         .ok_or_else(|| ProviderError::HeaderNotFound(reorg_target.header().parent_hash().into()))?;
@@ -282,7 +283,7 @@ where
         StateProviderDatabase::new(state_provider.as_ref().into_evm_state_provider()),
         evm_env.clone(),
     );
-    let ctx = evm_config.context_for_block(&reorg_target).map_err(RethError::other)?;
+    let ctx = evm_config.context_for_block(&reorg_target, &senders).map_err(RethError::other)?;
     let mut builder = evm_config.create_block_builder(evm, evm_env, &reorg_target_parent, ctx);
     if has_bal {
         builder.executor_mut().enable_block_access_list_builder();
