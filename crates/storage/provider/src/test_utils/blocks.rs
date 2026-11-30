@@ -205,7 +205,10 @@ fn block1(
             .revert_account_info(number, account1, Some(None))
             .state_present_account_info(account2, info)
             .revert_account_info(number, account2, Some(None))
-            .state_storage(account_key(&account1), HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]))
+            .state_storage(
+                account_key(&account1),
+                HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]),
+            )
             .build(),
         vec![vec![Receipt {
             tx_type: TxType::Eip2930,
@@ -253,7 +256,10 @@ fn block2(
                 account,
                 AccountInfo { nonce: 3, balance: U256::from(20), ..Default::default() },
             )
-            .state_storage(account_key(&account), HashMap::from_iter([(slot, (U256::ZERO, U256::from(15)))]))
+            .state_storage(
+                account_key(&account),
+                HashMap::from_iter([(slot, (U256::ZERO, U256::from(15)))]),
+            )
             .revert_account_info(
                 number,
                 account,
@@ -314,10 +320,7 @@ fn block3(
             )
             .state_storage(
                 account_key(&address),
-                slot_range
-                    .clone()
-                    .map(|slot| (slot, (U256::ZERO, U256::from(slot))))
-                    .collect(),
+                slot_range.clone().map(|slot| (slot, (U256::ZERO, U256::from(slot)))).collect(),
             )
             .revert_account_info(number, address, Some(None))
             .revert_storage(number, account_key(&address), Vec::new());
@@ -382,10 +385,7 @@ fn block4(
         } else {
             bundle_state_builder.state_address(address).state_storage(
                 account_key(&address),
-                slot_range
-                    .clone()
-                    .map(|slot| (slot, (U256::from(slot), U256::ZERO)))
-                    .collect(),
+                slot_range.clone().map(|slot| (slot, (U256::from(slot), U256::ZERO))).collect(),
             )
         };
         // record previous account info
@@ -476,10 +476,7 @@ fn block5(
                 .revert_storage(
                     number,
                     account_key(&address),
-                    slot_range
-                        .clone()
-                        .map(|slot| (slot, U256::from(slot * 2)))
-                        .collect(),
+                    slot_range.clone().map(|slot| (slot, U256::from(slot * 2))).collect(),
                 )
         } else {
             bundle_state_builder.revert_address(number, address)

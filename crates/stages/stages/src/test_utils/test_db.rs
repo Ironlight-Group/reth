@@ -19,7 +19,8 @@ use reth_db_api::{
 };
 use reth_ethereum_primitives::{Block, EthPrimitives, Receipt};
 use reth_primitives_traits::{
-    account_key, Account, AccountKey, HashedStorageEntry, SealedBlock, SealedHeader, StorageEntry, WordIndex,
+    account_key, Account, AccountKey, HashedStorageEntry, SealedBlock, SealedHeader, StorageEntry,
+    WordIndex,
 };
 use reth_provider::{
     providers::{

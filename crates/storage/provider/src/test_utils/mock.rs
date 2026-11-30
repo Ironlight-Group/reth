@@ -30,8 +30,7 @@ use reth_ethereum_primitives::EthPrimitives;
 use reth_execution_types::{ExecutionOutcome, RecoveredBlockAndExecutionOutput};
 use reth_primitives_traits::{
     account_key, Account, AccountKey, Block, BlockBody, Bytecode, GotExpected, NodePrimitives,
-    RecoveredBlock,
-    SealedHeader, SignerRecoverable, StorageEntry, WordIndex,
+    RecoveredBlock, SealedHeader, SignerRecoverable, StorageEntry, WordIndex,
 };
 use reth_prune_types::{PruneCheckpoint, PruneModes, PruneSegment};
 use reth_stages_types::{StageCheckpoint, StageId};

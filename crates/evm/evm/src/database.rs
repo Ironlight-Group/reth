@@ -72,11 +72,7 @@ where
         Ok(self.0.bytecode_by_hash(code_hash)?.map(|code| code.0).unwrap_or_default())
     }
 
-    fn get_storage(
-        &mut self,
-        account: &AccountKey,
-        word: &WordIndex,
-    ) -> Result<Word, Self::Error> {
+    fn get_storage(&mut self, account: &AccountKey, word: &WordIndex) -> Result<Word, Self::Error> {
         Ok(self.0.storage(*account, *word)?.unwrap_or_default())
     }
 

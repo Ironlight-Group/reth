@@ -16,10 +16,9 @@ use reth_ethereum_primitives::{
 };
 use reth_execution_types::{BlockExecutionOutput, BlockExecutionResult, Chain, ExecutionOutcome};
 use reth_primitives_traits::{
-    AccountKey, WordIndex,
     proofs::{calculate_receipt_root, calculate_transaction_root, calculate_withdrawals_root},
-    Account, NodePrimitives, Recovered, RecoveredBlock, SealedBlock, SealedHeader,
-    SignedTransaction,
+    Account, AccountKey, NodePrimitives, Recovered, RecoveredBlock, SealedBlock, SealedHeader,
+    SignedTransaction, WordIndex,
 };
 use reth_trie::{bundle_state::BundleState, root::state_root_unhashed, SortedTrieData};
 use std::{

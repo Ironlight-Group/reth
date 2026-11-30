@@ -167,11 +167,7 @@ impl<DB: Database> Database for WorkerDatabase<DB> {
         self.0.borrow_mut().get_code_by_hash(hash)
     }
 
-    fn get_storage(
-        &mut self,
-        account: &AccountKey,
-        word: &WordIndex,
-    ) -> Result<U256, Self::Error> {
+    fn get_storage(&mut self, account: &AccountKey, word: &WordIndex) -> Result<U256, Self::Error> {
         self.0.borrow_mut().get_storage(account, word)
     }
 

@@ -22,7 +22,10 @@ use tracing::trace;
 ///
 /// # Errors
 /// When `key` is past the last storage word.
-pub fn genesis_storage_key(address: &Address, key: &B256) -> ProviderResult<(AccountKey, WordIndex)> {
+pub fn genesis_storage_key(
+    address: &Address,
+    key: &B256,
+) -> ProviderResult<(AccountKey, WordIndex)> {
     let word = WordIndex::try_from(U256::from_be_bytes(key.0)).map_err(|_| {
         ProviderError::Database(DatabaseError::Other(format!(
             "genesis storage key {key} of {address} is past the last storage word"
@@ -152,8 +155,7 @@ where
             if let Some(storage) = &account.storage {
                 for key in storage.keys() {
                     let (account, word) = genesis_storage_key(addr, key)?;
-                    writer
-                        .upsert_storage_history(StorageShardedKey::last(account, word), &list)?;
+                    writer.upsert_storage_history(StorageShardedKey::last(account, word), &list)?;
                 }
             }
         }
