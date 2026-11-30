@@ -4,7 +4,7 @@ use auto_impl::auto_impl;
 use core::ops::RangeBounds;
 use reth_db_api::models::BlockNumberAddress;
 use reth_db_models::AccountBeforeTx;
-use reth_primitives_traits::{Account, StorageEntry};
+use reth_primitives_traits::{Account, AccountKey, StorageEntry};
 use reth_storage_errors::provider::ProviderResult;
 
 /// Hashing Writer
@@ -67,6 +67,6 @@ pub trait HashingWriter: Send {
     /// Mapping of hashed keys of updated accounts to their respective updated hashed slots.
     fn insert_storage_for_hashing(
         &self,
-        storages: impl IntoIterator<Item = (Address, impl IntoIterator<Item = StorageEntry>)>,
+        storages: impl IntoIterator<Item = (AccountKey, impl IntoIterator<Item = StorageEntry>)>,
     ) -> ProviderResult<B256Map<BTreeSet<B256>>>;
 }

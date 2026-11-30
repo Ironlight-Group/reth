@@ -34,7 +34,8 @@ use evm2::{
     },
     interpreter::{op, InstrStop, Interpreter, Message, MessageKind, MessageResult},
     utils::WordExt,
-    EvmFeatures, EvmTypes, Inspector, InspectorConfig, OpcodeSet, TxResultWithState, Version,
+    AccountKey, EvmFeatures, EvmTypes, Inspector, InspectorConfig, OpcodeSet, TxResultWithState,
+    Version, WordIndex,
 };
 use parking_lot::{Mutex, RwLock};
 use std::{
@@ -417,11 +418,9 @@ enum AccountMatch {
 /// A storage slot a speculative execution read.
 #[derive(Debug, Clone)]
 struct StorageRead {
-    address: Address,
-    slot: U256,
+    address: AccountKey,
+    slot: WordIndex,
     value: U256,
-    /// Whether the slot was read from the predicted state.
-    predicted: bool,
 }
 
 /// Database reads of a speculative transaction execution.
@@ -509,12 +508,9 @@ impl ReadSet {
         self.accounts.iter().all(|read| match predicted.account(read.address, index) {
             Some(account) => read.compare(account.as_ref()) != AccountMatch::Differs,
             None => !read.predicted,
-        }) && self.storage.iter().all(|read| {
-            match predicted.storage(read.address, read.slot, index) {
-                Some(value) => value == read.value,
-                None => !read.predicted,
-            }
         })
+        // Storage is keyed by account id, which the address-keyed predicted state cannot
+        // answer for, so no storage read is ever predicted.
     }
 }
 
@@ -914,24 +910,10 @@ impl<DB: Database> Database for RecordingDb<DB> {
         Ok(code)
     }
 
-    fn get_storage(&mut self, address: &Address, key: &U256) -> DbResult<U256> {
-        let mut state = self.recording.0.borrow_mut();
-        let predicted = state
-            .predicted
-            .as_ref()
-            .and_then(|(state, index)| state.storage(*address, *key, *index));
-        let is_predicted = predicted.is_some();
-        let value = match predicted {
-            Some(value) => value,
-            None => self.inner.get_storage(address, key)?,
-        };
-        if let Some(reads) = &mut state.reads {
-            reads.storage.push(StorageRead {
-                address: *address,
-                slot: *key,
-                value,
-                predicted: is_predicted,
-            });
+    fn get_storage(&mut self, address: &AccountKey, key: &WordIndex) -> DbResult<U256> {
+        let value = self.inner.get_storage(address, key)?;
+        if let Some(reads) = &mut self.recording.0.borrow_mut().reads {
+            reads.storage.push(StorageRead { address: *address, slot: *key, value });
         }
         Ok(value)
     }

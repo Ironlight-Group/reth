@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
-use alloy_primitives::{keccak256, Bytes, B256};
+use alloy_primitives::{keccak256, Bytes, B256, U256};
 use alloy_rpc_types_debug::ExecutionWitness;
 use evm2::evm::CacheDB;
 use reth_execution_types::BundleSource;
-use reth_primitives_traits::Account as PrimitiveAccount;
+use reth_primitives_traits::{account_key, Account as PrimitiveAccount};
 use reth_storage_api::{
     AccountReader, HashedPostStateProvider, HeaderProvider, StateProofProvider,
 };
@@ -154,10 +154,10 @@ impl<'a, DB> ExecutionWitnessRecord<'a, DB> {
             // Absent accounts are still proof targets, so the witness needs their preimages.
             keys.push(address.to_vec().into());
 
-            if let Some(storage) = self.state.cache.storage.get(address) {
+            if let Some(storage) = self.state.cache.storage.get(&account_key(address)) {
                 let hashed_storage = hashed_state.storages.entry(hashed_address).or_default();
                 for (slot, value) in &storage.slots {
-                    let slot = B256::from(*slot);
+                    let slot = B256::from(U256::from(*slot));
                     hashed_storage.storage.insert(keccak256(slot), *value);
                     keys.push(slot.into());
                 }

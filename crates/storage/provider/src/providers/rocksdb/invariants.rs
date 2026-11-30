@@ -5,7 +5,7 @@
 //! inconsistencies between `RocksDB` data and MDBX checkpoints.
 
 use super::RocksDBProvider;
-use crate::StaticFileProviderFactory;
+use crate::{init::genesis_storage_key, StaticFileProviderFactory};
 use alloy_primitives::BlockNumber;
 use reth_chainspec::{ChainSpecProvider, EthChainSpec};
 use reth_db::models::{storage_sharded_key::StorageShardedKey, ShardedKey};
@@ -309,8 +309,9 @@ impl RocksDBProvider {
             for (addr, account) in &genesis.alloc {
                 if let Some(storage) = &account.storage {
                     for key in storage.keys() {
+                        let (account, word) = genesis_storage_key(addr, key)?;
                         self.put::<tables::StoragesHistory>(
-                            StorageShardedKey::last(*addr, (*key).into()),
+                            StorageShardedKey::last(account, word),
                             &list,
                         )?;
                     }

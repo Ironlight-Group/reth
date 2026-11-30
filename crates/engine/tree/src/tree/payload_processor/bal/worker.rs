@@ -3,7 +3,7 @@ use alloy_consensus::Transaction;
 use alloy_eip7928::BlockAccessIndex;
 use alloy_primitives::{Address, B256, U256};
 use crossbeam_channel::{Receiver, Sender};
-use evm2::{bytecode::Bytecode, evm::AccountInfo, AnyError};
+use evm2::{bytecode::Bytecode, evm::AccountInfo, AccountKey, AnyError, WordIndex};
 use reth_evm::{
     BlockExecutionError, BlockExecutor, BlockExecutorFactory, BlockExecutorFor,
     BlockValidationError, ConfigureEvm, Database, EvmEnvFor, ExecutableTxFor, ExecutionCtxFor,
@@ -167,8 +167,12 @@ impl<DB: Database> Database for WorkerDatabase<DB> {
         self.0.borrow_mut().get_code_by_hash(hash)
     }
 
-    fn get_storage(&mut self, address: &Address, key: &U256) -> Result<U256, Self::Error> {
-        self.0.borrow_mut().get_storage(address, key)
+    fn get_storage(
+        &mut self,
+        account: &AccountKey,
+        word: &WordIndex,
+    ) -> Result<U256, Self::Error> {
+        self.0.borrow_mut().get_storage(account, word)
     }
 
     fn get_block_hash(&mut self, number: &U256) -> Result<B256, Self::Error> {

@@ -921,8 +921,8 @@ where
         zero_if_missing: bool,
     ) -> ProviderResult<Option<alloy_primitives::StorageValue>> {
         if self.provider().cached_storage_settings().use_hashed_state() {
-            let hashed_address = alloy_primitives::keccak256(address);
-            let hashed_slot = alloy_primitives::keccak256(B256::from(storage_key));
+            let hashed_address = alloy_primitives::keccak256(address.to_be_bytes());
+            let hashed_slot = alloy_primitives::keccak256(storage_key.to_be_bytes());
             let mut cursor = self.provider().tx().cursor_dup_read::<tables::HashedStorages>()?;
             let value = cursor
                 .seek_by_key_subkey(hashed_address, hashed_slot)?

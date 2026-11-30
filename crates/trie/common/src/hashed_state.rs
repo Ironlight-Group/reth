@@ -58,9 +58,9 @@ impl HashedPostState {
             let hashed_storage = HashedStorage::from_iter(
                 words
                     .iter()
-                    .map(|(word, value)| (keccak256(B256::from(*word)), value.present_value)),
+                    .map(|(word, value)| (keccak256(word.to_be_bytes()), value.present_value)),
             );
-            hashed_state.storages.insert(KH::hash_key(account), hashed_storage);
+            hashed_state.storages.insert(KH::hash_key(account.to_be_bytes()), hashed_storage);
         }
         hashed_state
     }

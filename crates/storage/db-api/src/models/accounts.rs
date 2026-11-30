@@ -33,7 +33,7 @@ impl BlockNumberAddress {
     ///
     /// Note: End is inclusive
     pub fn range(range: RangeInclusive<BlockNumber>) -> Range<Self> {
-        (*range.start(), AccountKey::ZERO).into()..(*range.end() + 1, AccountKey::ZERO).into()
+        (*range.start(), AccountKey::MIN).into()..(*range.end() + 1, AccountKey::MIN).into()
     }
 
     /// Return the block number
@@ -106,14 +106,14 @@ impl RangeBounds<BlockNumberAddress> for BlockNumberAddressRange {
 impl<R: RangeBounds<BlockNumber>> From<R> for BlockNumberAddressRange {
     fn from(r: R) -> Self {
         let start = match r.start_bound() {
-            Bound::Included(n) => Bound::Included(BlockNumberAddress((*n, AccountKey::ZERO))),
-            Bound::Excluded(n) => Bound::Included(BlockNumberAddress((n + 1, AccountKey::ZERO))),
+            Bound::Included(n) => Bound::Included(BlockNumberAddress((*n, AccountKey::MIN))),
+            Bound::Excluded(n) => Bound::Included(BlockNumberAddress((n + 1, AccountKey::MIN))),
             Bound::Unbounded => Bound::Unbounded,
         };
 
         let end = match r.end_bound() {
-            Bound::Included(n) => Bound::Excluded(BlockNumberAddress((n + 1, AccountKey::ZERO))),
-            Bound::Excluded(n) => Bound::Excluded(BlockNumberAddress((*n, AccountKey::ZERO))),
+            Bound::Included(n) => Bound::Excluded(BlockNumberAddress((n + 1, AccountKey::MIN))),
+            Bound::Excluded(n) => Bound::Excluded(BlockNumberAddress((*n, AccountKey::MIN))),
             Bound::Unbounded => Bound::Unbounded,
         };
 

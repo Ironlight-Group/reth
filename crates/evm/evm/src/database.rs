@@ -8,6 +8,7 @@ use evm2::{
     bytecode::Bytecode,
     evm::{AccountInfo, Database},
     interpreter::Word,
+    AccountKey, WordIndex,
 };
 #[cfg(feature = "std")]
 use reth_storage_api::EvmStateProvider;
@@ -71,8 +72,12 @@ where
         Ok(self.0.bytecode_by_hash(code_hash)?.map(|code| code.0).unwrap_or_default())
     }
 
-    fn get_storage(&mut self, address: &Address, key: &Word) -> Result<Word, Self::Error> {
-        Ok(self.0.storage(*address, *key)?.unwrap_or_default())
+    fn get_storage(
+        &mut self,
+        account: &AccountKey,
+        word: &WordIndex,
+    ) -> Result<Word, Self::Error> {
+        Ok(self.0.storage(*account, *word)?.unwrap_or_default())
     }
 
     fn get_block_hash(&mut self, number: &Word) -> Result<B256, Self::Error> {

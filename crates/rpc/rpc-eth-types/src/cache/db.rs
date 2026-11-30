@@ -10,6 +10,7 @@ use evm2::{
     evm::{
         AccountChangeRef, Bal as EvmBal, CacheDB, Db, DynDatabase, StateChangeSink, StorageChange,
     },
+    account_key, word_index,
 };
 use fixed_cache::Cache;
 use reth_evm::{database::StateProviderDatabase, BundleState, EvmEnv};
@@ -119,7 +120,7 @@ pub fn apply_state_overrides_with_state<DB: DynDatabase>(
         let storage = match (account_override.state, account_override.state_diff) {
             (Some(_), Some(_)) => return Err(StateOverrideError::BothStateAndStateDiff(address)),
             (Some(state), None) => {
-                db.cache.storage.entry(address).or_default().wipe();
+                db.cache.storage.entry(account_key(&address)).or_default().wipe();
                 if let Some(changes) = changes.as_mut() {
                     let Ok(()) = changes.storage_wipe(address);
                 }
@@ -159,18 +160,22 @@ pub fn apply_state_overrides_with_state<DB: DynDatabase>(
                 });
             }
             db.cache.accounts.insert(address, None);
-            db.cache.storage.entry(address).or_default().wipe();
+            db.cache.storage.entry(account_key(&address)).or_default().wipe();
         }
         if let Some(storage) = storage {
             for (key, value) in storage {
                 let key = U256::from_be_bytes(key.0);
                 let current = U256::from_be_bytes(value.0);
                 if let Some(changes) = changes.as_mut() {
+                    let account = account_key(&address);
+                    let word = word_index(&key).map_err(|err| {
+                        StateOverrideError::Database(evm2::DatabaseError::new(err, false))
+                    })?;
                     let original =
-                        db.get_storage(&address, &key).map_err(StateOverrideError::Database)?;
+                        db.get_storage(&account, &word).map_err(StateOverrideError::Database)?;
                     let Ok(()) = changes.storage(StorageChange {
-                        account: address,
-                        word: key,
+                        account,
+                        word,
                         original,
                         current,
                     });

@@ -1316,7 +1316,7 @@ impl RocksDBProvider {
     /// a different `(address, storage_key)` is encountered.
     pub fn storage_history_shards(
         &self,
-        address: Address,
+        address: AccountKey,
         storage_key: WordIndex,
     ) -> ProviderResult<Vec<(StorageShardedKey, BlockNumberList)>> {
         let cf = self.get_cf_handle::<tables::StoragesHistory>()?;
@@ -1629,7 +1629,7 @@ impl RocksDBProvider {
     /// indices.
     fn storage_history_shards_to_put(
         &self,
-        address: Address,
+        address: AccountKey,
         storage_key: WordIndex,
         indices: Vec<u64>,
     ) -> ProviderResult<Vec<(StorageShardedKey, BlockNumberList)>> {
@@ -2197,7 +2197,7 @@ impl<'a> RocksDBBatch<'a> {
     ///   twice for the same key will cause the second call to overwrite the first.
     pub fn append_storage_history_shard(
         &mut self,
-        address: Address,
+        address: AccountKey,
         storage_key: WordIndex,
         indices: impl IntoIterator<Item = u64>,
     ) -> ProviderResult<()> {
@@ -2513,7 +2513,7 @@ impl<'a> RocksDBBatch<'a> {
     /// (if any) will have the sentinel key (`u64::MAX`).
     pub fn prune_storage_history_to(
         &mut self,
-        address: Address,
+        address: AccountKey,
         storage_key: WordIndex,
         to_block: BlockNumber,
     ) -> ProviderResult<PruneShardOutcome> {
@@ -2671,7 +2671,7 @@ impl<'a> RocksDBBatch<'a> {
     /// 5. Ensuring the last shard is keyed with `u64::MAX`
     pub fn unwind_storage_history_to(
         &mut self,
-        address: Address,
+        address: AccountKey,
         storage_key: WordIndex,
         keep_to: BlockNumber,
     ) -> ProviderResult<()> {
@@ -2758,7 +2758,7 @@ impl<'a> RocksDBBatch<'a> {
     /// Used when unwinding from block 0 (i.e., removing all history for this storage slot).
     pub fn clear_storage_history(
         &mut self,
-        address: Address,
+        address: AccountKey,
         storage_key: WordIndex,
     ) -> ProviderResult<()> {
         let shards = self.provider.storage_history_shards(address, storage_key)?;

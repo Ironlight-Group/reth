@@ -1,7 +1,7 @@
 use alloy_consensus::{transaction::TxHashRef, BlockHeader};
 use alloy_eips::{eip2718::Encodable2718, BlockId, BlockNumberOrTag};
 use alloy_genesis::ChainConfig;
-use alloy_primitives::{hex::decode, uint, Address, Bytes, B256, U256, U64};
+use alloy_primitives::{hex::decode, keccak256, uint, Address, Bytes, B256, U256, U64};
 use alloy_rlp::{Decodable, Encodable};
 use alloy_rpc_types::BlockTransactionsKind;
 use alloy_rpc_types_debug::ExecutionWitness;
@@ -26,7 +26,7 @@ use reth_evm::{
     BlockExecutionError, ConfigureEvm, DynDatabase, Evm, EvmEnv, EvmEnvFor,
 };
 use reth_primitives_traits::{
-    Block as BlockTrait, BlockBody, BlockTy, ReceiptWithBloom, RecoveredBlock,
+    account_key, Block as BlockTrait, BlockBody, BlockTy, ReceiptWithBloom, RecoveredBlock,
 };
 use reth_rpc_api::DebugApiServer;
 use reth_rpc_convert::RpcTxReq;
@@ -769,9 +769,11 @@ where
         let account = db.get_account(&address).map_err(Eth::Error::from_eth_err)?;
         let Some(account) = account else { return Ok(None) };
 
-        let storage = db.cache.storage.get(&address);
+        let storage = db.cache.storage.get(&account_key(&address));
         let hashed_storage = storage.map_or_else(HashedStorage::default, |s| {
-            HashedStorage::from_plain_storage(s.slots.iter())
+            HashedStorage::from_iter(
+                s.slots.iter().map(|(word, value)| (keccak256(word.to_be_bytes()), *value)),
+            )
         });
         let storage_root = if storage.is_some_and(|s| s.wiped) {
             storage_root_unsorted(

@@ -4,14 +4,32 @@ use crate::{
 };
 use alloy_consensus::BlockHeader;
 use alloy_genesis::GenesisAccount;
-use alloy_primitives::Address;
+use alloy_primitives::{Address, B256, U256};
 use reth_chainspec::EthChainSpec;
 use reth_db::{
     models::{storage_sharded_key::StorageShardedKey, ShardedKey},
     transaction::DbTxMut,
     BlockNumberList,
 };
+use reth_primitives_traits::{account_key, AccountKey, WordIndex};
+use reth_storage_errors::{db::DatabaseError, provider::ProviderError};
 use tracing::trace;
+
+/// The storage key of the genesis slot `key` of the account at `address`.
+///
+/// A genesis alloc names storage by address and 32-byte slot. The account is the one the
+/// interpreter addresses, and the slot is the word index.
+///
+/// # Errors
+/// When `key` is past the last storage word.
+pub fn genesis_storage_key(address: &Address, key: &B256) -> ProviderResult<(AccountKey, WordIndex)> {
+    let word = WordIndex::try_from(U256::from_be_bytes(key.0)).map_err(|_| {
+        ProviderError::Database(DatabaseError::Other(format!(
+            "genesis storage key {key} of {address} is past the last storage word"
+        )))
+    })?;
+    Ok((account_key(address), word))
+}
 
 /// Inserts history indices for genesis accounts and storage.
 ///
@@ -133,10 +151,9 @@ where
         for (addr, account) in alloc {
             if let Some(storage) = &account.storage {
                 for key in storage.keys() {
-                    writer.upsert_storage_history(
-                        StorageShardedKey::last(*addr, (*key).into()),
-                        &list,
-                    )?;
+                    let (account, word) = genesis_storage_key(addr, key)?;
+                    writer
+                        .upsert_storage_history(StorageShardedKey::last(account, word), &list)?;
                 }
             }
         }

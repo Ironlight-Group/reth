@@ -14,7 +14,7 @@ use crate::{
         AccountExtReader, BlockSource, ChangeSetReader, ReceiptProvider, StageCheckpointWriter,
     },
     AccountReader, BlockBodyWriter, BlockExecutionWriter, BlockHashReader, BlockNumReader,
-    BlockReader, BlockWriter, BundleStateInit, ChainStateBlockReader, ChainStateBlockWriter,
+    BlockReader, BlockWriter, BundleStateInit, BundleStorageInit, ChainStateBlockReader, ChainStateBlockWriter,
     DBProvider, DbTxProvider, EitherReader, EitherWriter, EitherWriterDestination, HashingWriter,
     HeaderProvider, HeaderSyncGapProvider, HistoryWriter, LatestStateProviderRef,
     OriginalValuesKnown, PersistenceFrontiers, ProviderError, PruneCheckpointReader,
@@ -1263,11 +1263,10 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
         storage_changeset: Vec<(BlockNumberAddress, StorageEntry)>,
         mut get_account: impl FnMut(Address) -> ProviderResult<Option<Account>>,
         mut get_storage: impl FnMut(AccountKey, WordIndex) -> ProviderResult<Option<StorageValue>>,
-    ) -> ProviderResult<(BundleStateInit, RevertsInit)> {
+    ) -> ProviderResult<(BundleStateInit, BundleStorageInit, RevertsInit)> {
         // iterate previous value and get plain state value to create changeset
-        // Double option around Account represent if Account state is know (first option) and
-        // account is removed (Second Option)
         let mut state: BundleStateInit = HashMap::default();
+        let mut storage: BundleStorageInit = HashMap::default();
 
         // This is not working for blocks that are not at tip. as plain state is not the last
         // state of end range. We should rename the functions or add support to access
@@ -1282,7 +1281,7 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
             match state.entry(address) {
                 hash_map::Entry::Vacant(entry) => {
                     let new_info = get_account(address)?;
-                    entry.insert((old_info.clone(), new_info, HashMap::default()));
+                    entry.insert((old_info.clone(), new_info));
                 }
                 hash_map::Entry::Occupied(mut entry) => {
                     // overwrite old account state.
@@ -1290,25 +1289,15 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
                 }
             }
             // insert old info into reverts.
-            reverts.entry(block_number).or_default().entry(address).or_default().0 = Some(old_info);
+            reverts.entry(block_number).or_default().accounts.insert(address, old_info);
         }
 
         // add storage changeset changes
-        for (block_and_address, old_storage) in storage_changeset.into_iter().rev() {
-            let BlockNumberAddress((block_number, address)) = block_and_address;
-            // get account state or insert from plain state.
-            let account_state = match state.entry(address) {
+        for (block_and_account, old_storage) in storage_changeset.into_iter().rev() {
+            let BlockNumberAddress((block_number, account)) = block_and_account;
+            match storage.entry(account).or_default().entry(old_storage.key) {
                 hash_map::Entry::Vacant(entry) => {
-                    let present_info = get_account(address)?;
-                    entry.insert((present_info.clone(), present_info, HashMap::default()))
-                }
-                hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            };
-
-            // match storage.
-            match account_state.2.entry(old_storage.key) {
-                hash_map::Entry::Vacant(entry) => {
-                    let new_storage = get_storage(address, old_storage.key)?.unwrap_or_default();
+                    let new_storage = get_storage(account, old_storage.key)?.unwrap_or_default();
                     entry.insert((old_storage.value, new_storage));
                 }
                 hash_map::Entry::Occupied(mut entry) => {
@@ -1319,13 +1308,13 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
             reverts
                 .entry(block_number)
                 .or_default()
-                .entry(address)
+                .storage
+                .entry(account)
                 .or_default()
-                .1
                 .push(old_storage);
         }
 
-        Ok((state, reverts))
+        Ok((state, storage, reverts))
     }
 
     /// Invokes [`populate_bundle_state`](Self::populate_bundle_state) with the given plain state
@@ -1336,7 +1325,7 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
         storage_changeset: Vec<(BlockNumberAddress, StorageEntry)>,
         plain_accounts_cursor: &mut impl DbCursorRO<tables::PlainAccountState>,
         plain_storage_cursor: &mut impl DbDupCursorRO<tables::PlainStorageState>,
-    ) -> ProviderResult<(BundleStateInit, RevertsInit)> {
+    ) -> ProviderResult<(BundleStateInit, BundleStorageInit, RevertsInit)> {
         self.populate_bundle_state(
             account_changeset,
             storage_changeset,
@@ -1360,15 +1349,15 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
         storage_changeset: Vec<(BlockNumberAddress, StorageEntry)>,
         hashed_accounts_cursor: &mut impl DbCursorRO<tables::HashedAccounts>,
         hashed_storage_cursor: &mut impl DbDupCursorRO<tables::HashedStorages>,
-    ) -> ProviderResult<(BundleStateInit, RevertsInit)> {
+    ) -> ProviderResult<(BundleStateInit, BundleStorageInit, RevertsInit)> {
         self.populate_bundle_state(
             account_changeset,
             storage_changeset,
             |address| Ok(hashed_accounts_cursor.seek_exact(keccak256(address))?.map(|kv| kv.1)),
             |address, storage_key| {
-                let hashed_storage_key = keccak256(B256::from(storage_key));
+                let hashed_storage_key = keccak256(storage_key.to_be_bytes());
                 Ok(hashed_storage_cursor
-                    .seek_by_key_subkey(keccak256(address), hashed_storage_key)?
+                    .seek_by_key_subkey(keccak256(address.to_be_bytes()), hashed_storage_key)?
                     .filter(|s| s.key == hashed_storage_key)
                     .map(|s| s.value))
             },
@@ -2510,11 +2499,11 @@ impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N>
             addresses_with_keys
                 .into_iter()
                 .map(|(address, storage)| {
-                    let hashed_address = keccak256(address);
+                    let hashed_address = keccak256(address.to_be_bytes());
                     storage
                         .into_iter()
                         .map(|key| -> ProviderResult<_> {
-                            let hashed_key = keccak256(B256::from(key));
+                            let hashed_key = keccak256(key.to_be_bytes());
                             let value = hashed_storage
                                 .seek_by_key_subkey(hashed_address, hashed_key)?
                                 .filter(|v| v.key == hashed_key)
@@ -2946,14 +2935,14 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
             let mut hashed_accounts_cursor = self.tx.cursor_write::<tables::HashedAccounts>()?;
             let mut hashed_storage_cursor = self.tx.cursor_dup_write::<tables::HashedStorages>()?;
 
-            let (state, _) = self.populate_bundle_state_hashed(
+            let (state, storage, _) = self.populate_bundle_state_hashed(
                 account_changeset,
                 storage_changeset,
                 &mut hashed_accounts_cursor,
                 &mut hashed_storage_cursor,
             )?;
 
-            for (address, (old_account, new_account, storage)) in &state {
+            for (address, (old_account, new_account)) in &state {
                 if old_account != new_account {
                     let hashed_address = keccak256(address);
                     let existing_entry = hashed_accounts_cursor.seek_exact(hashed_address)?;
@@ -2963,10 +2952,12 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
                         hashed_accounts_cursor.delete_current()?;
                     }
                 }
+            }
 
-                for (storage_key, (old_storage_value, _new_storage_value)) in storage {
-                    let hashed_address = keccak256(address);
-                    let hashed_storage_key = keccak256(B256::from(*storage_key));
+            for (address, words) in &storage {
+                for (storage_key, (old_storage_value, _new_storage_value)) in words {
+                    let hashed_address = keccak256(address.to_be_bytes());
+                    let hashed_storage_key = keccak256(storage_key.to_be_bytes());
                     let storage_entry =
                         HashedStorageEntry { key: hashed_storage_key, value: *old_storage_value };
                     if hashed_storage_cursor
@@ -2990,14 +2981,14 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
             let mut plain_storage_cursor =
                 self.tx.cursor_dup_write::<tables::PlainStorageState>()?;
 
-            let (state, _) = self.populate_bundle_state_plain(
+            let (state, storage, _) = self.populate_bundle_state_plain(
                 account_changeset,
                 storage_changeset,
                 &mut plain_accounts_cursor,
                 &mut plain_storage_cursor,
             )?;
 
-            for (address, (old_account, new_account, storage)) in &state {
+            for (address, (old_account, new_account)) in &state {
                 if old_account != new_account {
                     let existing_entry = plain_accounts_cursor.seek_exact(*address)?;
                     if let Some(account) = old_account {
@@ -3006,8 +2997,10 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
                         plain_accounts_cursor.delete_current()?;
                     }
                 }
+            }
 
-                for (storage_key, (old_storage_value, _new_storage_value)) in storage {
+            for (address, words) in &storage {
+                for (storage_key, (old_storage_value, _new_storage_value)) in words {
                     let storage_entry =
                         StorageEntry { key: *storage_key, value: *old_storage_value };
                     if plain_storage_cursor
@@ -3105,18 +3098,18 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
             self.take::<tables::AccountChangeSets>(range)?
         };
 
-        let (state, reverts) = if self.cached_storage_settings().use_hashed_state() {
+        let (state, storage, reverts) = if self.cached_storage_settings().use_hashed_state() {
             let mut hashed_accounts_cursor = self.tx.cursor_write::<tables::HashedAccounts>()?;
             let mut hashed_storage_cursor = self.tx.cursor_dup_write::<tables::HashedStorages>()?;
 
-            let (state, reverts) = self.populate_bundle_state_hashed(
+            let (state, storage, reverts) = self.populate_bundle_state_hashed(
                 account_changeset,
                 storage_changeset,
                 &mut hashed_accounts_cursor,
                 &mut hashed_storage_cursor,
             )?;
 
-            for (address, (old_account, new_account, storage)) in &state {
+            for (address, (old_account, new_account)) in &state {
                 if old_account != new_account {
                     let hashed_address = keccak256(address);
                     let existing_entry = hashed_accounts_cursor.seek_exact(hashed_address)?;
@@ -3126,10 +3119,12 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
                         hashed_accounts_cursor.delete_current()?;
                     }
                 }
+            }
 
-                for (storage_key, (old_storage_value, _new_storage_value)) in storage {
-                    let hashed_address = keccak256(address);
-                    let hashed_storage_key = keccak256(B256::from(*storage_key));
+            for (address, words) in &storage {
+                for (storage_key, (old_storage_value, _new_storage_value)) in words {
+                    let hashed_address = keccak256(address.to_be_bytes());
+                    let hashed_storage_key = keccak256(storage_key.to_be_bytes());
                     let storage_entry =
                         HashedStorageEntry { key: hashed_storage_key, value: *old_storage_value };
                     if hashed_storage_cursor
@@ -3145,7 +3140,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
                 }
             }
 
-            (state, reverts)
+            (state, storage, reverts)
         } else {
             // This is not working for blocks that are not at tip. as plain state is not the last
             // state of end range. We should rename the functions or add support to access
@@ -3155,14 +3150,14 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
             let mut plain_storage_cursor =
                 self.tx.cursor_dup_write::<tables::PlainStorageState>()?;
 
-            let (state, reverts) = self.populate_bundle_state_plain(
+            let (state, storage, reverts) = self.populate_bundle_state_plain(
                 account_changeset,
                 storage_changeset,
                 &mut plain_accounts_cursor,
                 &mut plain_storage_cursor,
             )?;
 
-            for (address, (old_account, new_account, storage)) in &state {
+            for (address, (old_account, new_account)) in &state {
                 if old_account != new_account {
                     let existing_entry = plain_accounts_cursor.seek_exact(*address)?;
                     if let Some(account) = old_account {
@@ -3171,8 +3166,10 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
                         plain_accounts_cursor.delete_current()?;
                     }
                 }
+            }
 
-                for (storage_key, (old_storage_value, _new_storage_value)) in storage {
+            for (address, words) in &storage {
+                for (storage_key, (old_storage_value, _new_storage_value)) in words {
                     let storage_entry =
                         StorageEntry { key: *storage_key, value: *old_storage_value };
                     if plain_storage_cursor
@@ -3188,7 +3185,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
                 }
             }
 
-            (state, reverts)
+            (state, storage, reverts)
         };
 
         // Collect receipts into tuples (tx_num, receipt) to correctly handle pruned receipts
@@ -3230,6 +3227,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
 
         Ok(ExecutionOutcome::new_init(
             state,
+            storage,
             reverts,
             Vec::new(),
             receipts,
@@ -3397,8 +3395,8 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
         let mut hashed_storages = changesets
             .into_iter()
             .map(|(BlockNumberAddress((_, address)), storage_entry)| {
-                let hashed_key = keccak256(B256::from(storage_entry.key));
-                (keccak256(address), hashed_key, storage_entry.value)
+                let hashed_key = keccak256(storage_entry.key.to_be_bytes());
+                (keccak256(address.to_be_bytes()), hashed_key, storage_entry.value)
             })
             .collect::<Vec<_>>();
         hashed_storages.sort_by_key(|(ha, hk, _)| (*ha, *hk));
@@ -3434,16 +3432,16 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
 
     fn insert_storage_for_hashing(
         &self,
-        storages: impl IntoIterator<Item = (Address, impl IntoIterator<Item = StorageEntry>)>,
+        storages: impl IntoIterator<Item = (AccountKey, impl IntoIterator<Item = StorageEntry>)>,
     ) -> ProviderResult<B256Map<BTreeSet<B256>>> {
         // hash values
         let hashed_storages =
             storages.into_iter().fold(BTreeMap::new(), |mut map, (address, storage)| {
                 let storage = storage.into_iter().fold(BTreeMap::new(), |mut map, entry| {
-                    map.insert(keccak256(B256::from(entry.key)), entry.value);
+                    map.insert(keccak256(entry.key.to_be_bytes()), entry.value);
                     map
                 });
-                map.insert(keccak256(address), storage);
+                map.insert(keccak256(address.to_be_bytes()), storage);
                 map
             });
 

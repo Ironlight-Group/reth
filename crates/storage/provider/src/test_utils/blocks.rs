@@ -13,7 +13,9 @@ use evm2::evm::AccountInfo;
 use reth_db_api::{database::Database, models::StoredBlockBodyIndices, tables};
 use reth_ethereum_primitives::{BlockBody, Receipt, Transaction, TransactionSigned, TxType};
 use reth_node_types::NodeTypes;
-use reth_primitives_traits::{Account, RecoveredBlock, SealedBlock, SealedHeader};
+use reth_primitives_traits::{
+    account_key, Account, RecoveredBlock, SealedBlock, SealedHeader, WordIndex,
+};
 use reth_trie::{
     bundle_state::BundleState,
     root::{state_root_unhashed, storage_root_unhashed},
@@ -175,11 +177,11 @@ fn bundle_state_root(execution_outcome: &ExecutionOutcome) -> B256 {
                         execution_outcome
                             .bundle
                             .storage
-                            .get(&address)
+                            .get(&account_key(&address))
                             .into_iter()
                             .flatten()
                             .filter(|(_, value)| !value.present_value.is_zero())
-                            .map(|(slot, value)| ((*slot).into(), value.present_value)),
+                            .map(|(slot, value)| (U256::from(*slot).into(), value.present_value)),
                     )),
                 )
             })
@@ -194,7 +196,7 @@ fn block1(
     // block changes
     let account1: Address = [0x60; 20].into();
     let account2: Address = [0x61; 20].into();
-    let slot = U256::from(5);
+    let slot: WordIndex = 5;
     let info = AccountInfo { nonce: 1, balance: U256::from(10), ..Default::default() };
 
     let execution_outcome = ExecutionOutcome::new(
@@ -203,7 +205,7 @@ fn block1(
             .revert_account_info(number, account1, Some(None))
             .state_present_account_info(account2, info)
             .revert_account_info(number, account2, Some(None))
-            .state_storage(account1, HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]))
+            .state_storage(account_key(&account1), HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]))
             .build(),
         vec![vec![Receipt {
             tx_type: TxType::Eip2930,
@@ -243,7 +245,7 @@ fn block2(
 ) -> (RecoveredBlock<reth_ethereum_primitives::Block>, ExecutionOutcome) {
     // block changes
     let account: Address = [0x60; 20].into();
-    let slot = U256::from(5);
+    let slot: WordIndex = 5;
 
     let execution_outcome = ExecutionOutcome::new(
         BundleState::builder(number..=number)
@@ -251,13 +253,13 @@ fn block2(
                 account,
                 AccountInfo { nonce: 3, balance: U256::from(20), ..Default::default() },
             )
-            .state_storage(account, HashMap::from_iter([(slot, (U256::ZERO, U256::from(15)))]))
+            .state_storage(account_key(&account), HashMap::from_iter([(slot, (U256::ZERO, U256::from(15)))]))
             .revert_account_info(
                 number,
                 account,
                 Some(Some(AccountInfo { nonce: 1, balance: U256::from(10), ..Default::default() })),
             )
-            .revert_storage(number, account, Vec::from([(slot, U256::from(10))]))
+            .revert_storage(number, account_key(&account), Vec::from([(slot, U256::from(10))]))
             .build(),
         vec![vec![Receipt {
             tx_type: TxType::Eip1559,
@@ -311,14 +313,14 @@ fn block3(
                 AccountInfo { nonce: 1, balance: U256::from(idx), ..Default::default() },
             )
             .state_storage(
-                address,
+                account_key(&address),
                 slot_range
                     .clone()
-                    .map(|slot| (U256::from(slot), (U256::ZERO, U256::from(slot))))
+                    .map(|slot| (slot, (U256::ZERO, U256::from(slot))))
                     .collect(),
             )
             .revert_account_info(number, address, Some(None))
-            .revert_storage(number, address, Vec::new());
+            .revert_storage(number, account_key(&address), Vec::new());
     }
     let execution_outcome = ExecutionOutcome::new(
         bundle_state_builder.build(),
@@ -371,18 +373,18 @@ fn block4(
                     AccountInfo { nonce: 1, balance: U256::from(idx * 2), ..Default::default() },
                 )
                 .state_storage(
-                    address,
+                    account_key(&address),
                     slot_range
                         .clone()
-                        .map(|slot| (U256::from(slot), (U256::from(slot), U256::from(slot * 2))))
+                        .map(|slot| (slot, (U256::from(slot), U256::from(slot * 2))))
                         .collect(),
                 )
         } else {
             bundle_state_builder.state_address(address).state_storage(
-                address,
+                account_key(&address),
                 slot_range
                     .clone()
-                    .map(|slot| (U256::from(slot), (U256::from(slot), U256::ZERO)))
+                    .map(|slot| (slot, (U256::from(slot), U256::ZERO)))
                     .collect(),
             )
         };
@@ -399,8 +401,8 @@ fn block4(
             )
             .revert_storage(
                 number,
-                address,
-                slot_range.clone().map(|slot| (U256::from(slot), U256::from(slot))).collect(),
+                account_key(&address),
+                slot_range.clone().map(|slot| (slot, U256::from(slot))).collect(),
             );
     }
     let execution_outcome = ExecutionOutcome::new(
@@ -453,11 +455,11 @@ fn block5(
                 AccountInfo { nonce: 1, balance: U256::from(idx * 2), ..Default::default() },
             )
             .state_storage(
-                address,
+                account_key(&address),
                 slot_range
                     .clone()
                     .take(50)
-                    .map(|slot| (U256::from(slot), (U256::from(slot), U256::from(slot * 4))))
+                    .map(|slot| (slot, (U256::from(slot), U256::from(slot * 4))))
                     .collect(),
             );
         bundle_state_builder = if idx.is_multiple_of(2) {
@@ -473,10 +475,10 @@ fn block5(
                 )
                 .revert_storage(
                     number,
-                    address,
+                    account_key(&address),
                     slot_range
                         .clone()
-                        .map(|slot| (U256::from(slot), U256::from(slot * 2)))
+                        .map(|slot| (slot, U256::from(slot * 2)))
                         .collect(),
                 )
         } else {

@@ -14,7 +14,7 @@ use rand::{distr::uniform::SampleRange, prelude::IndexedRandom, rngs::StdRng, Se
 use reth_ethereum_primitives::{Block, BlockBody, Receipt, Transaction, TransactionSigned};
 use reth_primitives_traits::{
     crypto::secp256k1::sign_message, proofs, Account, Block as _, Log, SealedBlock, SealedHeader,
-    StorageEntry,
+    StorageEntry, WordIndex,
 };
 use secp256k1::Keypair;
 use std::{
@@ -334,7 +334,7 @@ where
         prev_from.balance = prev_from.balance.wrapping_sub(transfer);
 
         // deposit in receiving account and update storage
-        let (prev_to, storage): &mut (Account, BTreeMap<U256, U256>) = state.get_mut(&to).unwrap();
+        let (prev_to, storage): &mut (Account, BTreeMap<WordIndex, U256>) = state.get_mut(&to).unwrap();
 
         let mut old_entries: Vec<_> = new_entries
             .into_iter()
@@ -400,7 +400,8 @@ pub fn random_account_change<R: Rng>(
 
 /// Generate a random storage change.
 pub fn random_storage_entry<R: Rng>(rng: &mut R, key_range: Range<u64>) -> StorageEntry {
-    let key = U256::from(key_range.sample_single(rng).unwrap());
+    let key = WordIndex::try_from(key_range.sample_single(rng).unwrap())
+        .expect("the key range fits a word index");
     let value = U256::from(rng.random::<u64>());
 
     StorageEntry { key, value }

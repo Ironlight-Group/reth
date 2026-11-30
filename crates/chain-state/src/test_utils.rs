@@ -16,6 +16,7 @@ use reth_ethereum_primitives::{
 };
 use reth_execution_types::{BlockExecutionOutput, BlockExecutionResult, Chain, ExecutionOutcome};
 use reth_primitives_traits::{
+    AccountKey, WordIndex,
     proofs::{calculate_receipt_root, calculate_transaction_root, calculate_withdrawals_root},
     Account, NodePrimitives, Recovered, RecoveredBlock, SealedBlock, SealedHeader,
     SignedTransaction,
@@ -27,11 +28,11 @@ use std::{
 };
 use tokio::sync::broadcast::{self, Sender};
 
-/// Fixed address used for storage slot writes in test blocks.
-const TEST_STORAGE_ADDRESS: Address = Address::repeat_byte(0xAA);
+/// Fixed storage owner used for storage word writes in test blocks.
+const TEST_STORAGE_ADDRESS: AccountKey = 0xAAAA_AAAA;
 
-/// Fixed storage slot key used in test blocks.
-const TEST_STORAGE_SLOT: U256 = U256::from_limbs([1, 0, 0, 0]);
+/// Fixed word index used in test blocks.
+const TEST_STORAGE_SLOT: WordIndex = 1;
 
 /// Functionality to build blocks for tests and help with assertions about
 /// their execution.

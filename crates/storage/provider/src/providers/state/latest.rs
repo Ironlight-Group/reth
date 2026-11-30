@@ -306,8 +306,8 @@ impl<Provider: DBProvider + BlockHashReader + StorageSettingsCache> StateProvide
     ) -> ProviderResult<Option<StorageValue>> {
         if self.0.cached_storage_settings().use_hashed_state() {
             self.hashed_storage_lookup(
-                alloy_primitives::keccak256(account),
-                alloy_primitives::keccak256(B256::from(storage_key)),
+                alloy_primitives::keccak256(account.to_be_bytes()),
+                alloy_primitives::keccak256(storage_key.to_be_bytes()),
             )
         } else {
             let mut cursor = self.tx().cursor_dup_read::<tables::PlainStorageState>()?;

@@ -2,6 +2,7 @@ use crate::{DatabaseHashedCursorFactory, DatabaseTrieCursorFactory, TrieTableAda
 use alloy_primitives::{keccak256, map::hash_map, Address, BlockNumber, B256};
 use reth_db_api::{models::BlockNumberAddress, transaction::DbTx};
 use reth_execution_errors::StorageRootError;
+use reth_primitives_traits::account_key;
 use reth_storage_api::{BlockNumReader, StorageChangeSetReader};
 use reth_storage_errors::provider::ProviderResult;
 use reth_trie::{
@@ -47,8 +48,8 @@ where
     for (BlockNumberAddress((_, storage_address)), storage_change) in
         provider.storage_changesets_range(from..=tip)?
     {
-        if storage_address == address {
-            let hashed_slot = keccak256(B256::from(storage_change.key));
+        if storage_address == account_key(&address) {
+            let hashed_slot = keccak256(storage_change.key.to_be_bytes());
             if let hash_map::Entry::Vacant(entry) = storage.storage.entry(hashed_slot) {
                 entry.insert(storage_change.value);
             }

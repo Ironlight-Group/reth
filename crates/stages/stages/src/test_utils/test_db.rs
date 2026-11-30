@@ -19,7 +19,7 @@ use reth_db_api::{
 };
 use reth_ethereum_primitives::{Block, EthPrimitives, Receipt};
 use reth_primitives_traits::{
-    Account, AccountKey, HashedStorageEntry, SealedBlock, SealedHeader, StorageEntry, WordIndex,
+    account_key, Account, AccountKey, HashedStorageEntry, SealedBlock, SealedHeader, StorageEntry, WordIndex,
 };
 use reth_provider::{
     providers::{
@@ -426,18 +426,18 @@ impl TestStageDB {
                 // Insert into storage tables.
                 storage.into_iter().filter(|e| !e.value.is_zero()).try_for_each(|entry| {
                     let hashed_entry = HashedStorageEntry {
-                        key: keccak256(B256::from(entry.key)),
+                        key: keccak256(entry.key.to_be_bytes()),
                         value: entry.value,
                     };
 
                     let mut cursor = tx.cursor_dup_write::<tables::PlainStorageState>()?;
                     if cursor
-                        .seek_by_key_subkey(address, entry.key)?
+                        .seek_by_key_subkey(account_key(&address), entry.key)?
                         .is_some_and(|e| e.key == entry.key)
                     {
                         cursor.delete_current()?;
                     }
-                    cursor.upsert(address, &entry)?;
+                    cursor.upsert(account_key(&address), &entry)?;
 
                     let mut cursor = tx.cursor_dup_write::<tables::HashedStorages>()?;
                     if cursor
@@ -474,7 +474,7 @@ impl TestStageDB {
                         AccountBeforeTx { address, info: Some(old_account) },
                     )?;
 
-                    let block_address = (block, address).into();
+                    let block_address = (block, account_key(&address)).into();
 
                     // Insert into storage changeset.
                     old_storage.into_iter().try_for_each(|entry| {
@@ -513,7 +513,7 @@ impl TestStageDB {
 
                 for entry in old_storage {
                     storage_changesets.push(StorageBeforeTx {
-                        address,
+                        address: account_key(&address),
                         key: entry.key,
                         value: entry.value,
                     });
@@ -541,7 +541,10 @@ impl TestStageDB {
             for (address, _, storage_entries) in changeset {
                 accounts.entry(address).or_default().push(block as u64);
                 for storage_entry in storage_entries {
-                    storages.entry((address, storage_entry.key)).or_default().push(block as u64);
+                    storages
+                        .entry((account_key(&address), storage_entry.key))
+                        .or_default()
+                        .push(block as u64);
                 }
             }
         }

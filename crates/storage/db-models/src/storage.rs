@@ -43,15 +43,16 @@ impl reth_codecs::Compact for StorageBeforeTx {
     where
         B: bytes::BufMut + AsMut<[u8]>,
     {
-        buf.put_slice(self.address.as_slice());
-        buf.put_slice(&self.key.to_be_bytes::<WORD_INDEX_LEN>());
+        buf.put_slice(&self.address.to_be_bytes());
+        buf.put_slice(&self.key.to_be_bytes());
         self.value.to_compact(buf) + ACCOUNT_WORD_LEN
     }
 
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
-        let address = AccountKey::from_slice(&buf[..ACCOUNT_KEY_LEN]);
-        let key = WordIndex::from_be_slice(&buf[ACCOUNT_KEY_LEN..ACCOUNT_WORD_LEN]);
-        let (value, out) = U256::from_compact(&buf[ACCOUNT_WORD_LEN..], len - ACCOUNT_WORD_LEN);
+        let (address, rest) = buf.split_first_chunk().expect("an entry starts with its account");
+        let (key, rest) = rest.split_first_chunk().expect("a word index follows the account");
+        let (address, key) = (AccountKey::from_be_bytes(*address), WordIndex::from_be_bytes(*key));
+        let (value, out) = U256::from_compact(rest, len - ACCOUNT_WORD_LEN);
         (Self { address, key, value }, out)
     }
 }

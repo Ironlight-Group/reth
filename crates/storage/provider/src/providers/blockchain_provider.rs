@@ -1134,7 +1134,7 @@ impl<N: ProviderNodeTypes> StateReader for BlockchainProvider<N> {
             &provider,
             self.database.overlay_manager().overlay_builder(block_hash),
         );
-        let (state, reverts) = provider.populate_bundle_state(
+        let (state, storage, reverts) = provider.populate_bundle_state(
             account_changeset,
             storage_changeset,
             |address| state_provider.basic_account(&address),
@@ -1144,6 +1144,7 @@ impl<N: ProviderNodeTypes> StateReader for BlockchainProvider<N> {
 
         Ok(Some(ExecutionOutcome::new_init(
             state,
+            storage,
             reverts,
             // We skip new contracts since we never delete them from the database
             Vec::new(),

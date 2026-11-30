@@ -1,6 +1,6 @@
 //! State conversion at the evm2 execution boundary.
 
-use alloy_primitives::{keccak256, B256};
+use alloy_primitives::keccak256;
 use reth_primitives_traits::Account;
 use reth_trie_common::{HashedPostState, HashedStorage};
 
@@ -28,7 +28,7 @@ pub fn state_update_to_hashed_post_state(update: &StateUpdate) -> HashedPostStat
                     account
                         .storage
                         .iter()
-                        .map(|(key, slot)| (keccak256(B256::from(*key)), slot.present_value)),
+                        .map(|(key, slot)| (keccak256(key.to_be_bytes()), slot.present_value)),
                 ),
             );
         }

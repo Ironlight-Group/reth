@@ -29,7 +29,8 @@ use reth_db_api::{
 use reth_ethereum_primitives::EthPrimitives;
 use reth_execution_types::{ExecutionOutcome, RecoveredBlockAndExecutionOutput};
 use reth_primitives_traits::{
-    Account, AccountKey, Block, BlockBody, Bytecode, GotExpected, NodePrimitives, RecoveredBlock,
+    account_key, Account, AccountKey, Block, BlockBody, Bytecode, GotExpected, NodePrimitives,
+    RecoveredBlock,
     SealedHeader, SignerRecoverable, StorageEntry, WordIndex,
 };
 use reth_prune_types::{PruneCheckpoint, PruneModes, PruneSegment};
@@ -1203,7 +1204,12 @@ where
         storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         let lock = self.accounts.lock();
-        Ok(lock.get(&account).and_then(|account| account.storage.get(&storage_key)).copied())
+        // The mock keys accounts by address, so it finds the owner by scanning.
+        Ok(lock
+            .iter()
+            .find(|(address, _)| account_key(address) == account)
+            .and_then(|(_, account)| account.storage.get(&storage_key))
+            .copied())
     }
 }
 

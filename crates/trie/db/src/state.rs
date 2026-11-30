@@ -1,10 +1,11 @@
 use crate::{DatabaseHashedCursorFactory, DatabaseTrieCursorFactory};
-use alloy_primitives::{keccak256, map::B256Map, Address, BlockNumber, B256};
+use alloy_primitives::{keccak256, map::B256Map, BlockNumber, B256};
 use reth_db_api::{
     models::{AccountBeforeTx, BlockNumberAddress},
     transaction::DbTx,
 };
 use reth_execution_errors::StateRootError;
+use reth_primitives_traits::AccountKey;
 use reth_storage_api::{ChangeSetReader, DBProvider, StorageChangeSetReader, StorageSettingsCache};
 use reth_storage_errors::provider::ProviderError;
 use reth_trie::{
@@ -309,7 +310,7 @@ impl DatabaseHashedPostState for HashedPostStateSorted {
             let end_inclusive = end.saturating_sub(1);
             // Rows are ordered by `BlockNumberAddress`, so all slots of one account arrive
             // consecutively and the address hash can be reused across them.
-            let mut last_address: Option<(Address, B256)> = None;
+            let mut last_address: Option<(AccountKey, B256)> = None;
             for (BlockNumberAddress((_, address)), storage) in
                 provider.storage_changesets_range(start..=end_inclusive)?
             {
@@ -317,7 +318,7 @@ impl DatabaseHashedPostState for HashedPostStateSorted {
                     let hashed_address = match last_address {
                         Some((last, hashed)) if last == address => hashed,
                         _ => {
-                            let hashed = keccak256(address);
+                            let hashed = keccak256(address.to_be_bytes());
                             last_address = Some((address, hashed));
                             hashed
                         }
@@ -325,7 +326,7 @@ impl DatabaseHashedPostState for HashedPostStateSorted {
                     storages
                         .entry(hashed_address)
                         .or_default()
-                        .push((keccak256(B256::from(storage.key)), storage.value));
+                        .push((keccak256(storage.key.to_be_bytes()), storage.value));
                 }
             }
         }

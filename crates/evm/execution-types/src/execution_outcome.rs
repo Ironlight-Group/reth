@@ -6,22 +6,30 @@ use alloy_primitives::{
     map::{AddressMap, HashMap},
     Address, BlockNumber, Bloom, Log, B256, U256,
 };
-use evm2::{evm::AccountInfo, AccountKey, WordIndex, WordIndexMap};
+use evm2::{evm::AccountInfo, AccountKey, AccountKeyMap, WordIndex, WordIndexMap};
 use reth_primitives_traits::{Account, Bytecode, Receipt, StorageEntry};
 use reth_trie_common::{
     bundle_state::{BundleAccount, BundleState},
     HashedPostState, KeyHasher,
 };
 
-/// Type used to initialize bundle state.
-pub type BundleStateInit =
-    AddressMap<(Option<Account>, Option<Account>, WordIndexMap<(U256, U256)>)>;
+/// Accounts used to initialize bundle state: the original and the present account.
+pub type BundleStateInit = AddressMap<(Option<Account>, Option<Account>)>;
 
-/// Types used inside `RevertsInit` to initialize reverts.
-pub type AccountRevertInit = (Option<Option<Account>>, Vec<StorageEntry>);
+/// Storage used to initialize bundle state: the original and the present value of each word.
+pub type BundleStorageInit = AccountKeyMap<WordIndexMap<(U256, U256)>>;
+
+/// One block's reverts, used to initialize bundle state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockRevertsInit {
+    /// The account before the block. `None` means it did not exist.
+    pub accounts: AddressMap<Option<Account>>,
+    /// The words before the block, by storage owner.
+    pub storage: AccountKeyMap<Vec<StorageEntry>>,
+}
 
 /// Type used to initialize reverts.
-pub type RevertsInit = HashMap<BlockNumber, AddressMap<AccountRevertInit>>;
+pub type RevertsInit = HashMap<BlockNumber, BlockRevertsInit>;
 
 /// Represents a changed account
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +104,7 @@ impl<T> ExecutionOutcome<T> {
     /// initialization parameters.
     pub fn new_init(
         state_init: BundleStateInit,
+        storage_init: BundleStorageInit,
         revert_init: RevertsInit,
         contracts_init: impl IntoIterator<Item = (B256, Bytecode)>,
         receipts: Vec<Vec<T>>,
@@ -107,35 +116,21 @@ impl<T> ExecutionOutcome<T> {
         reverts.sort_unstable_by_key(|a| a.0);
 
         // initialize bundle
-        let mut storage = Vec::with_capacity(state_init.len());
-        let state = state_init
-            .into_iter()
-            .map(|(address, (original, present, words))| {
-                if !words.is_empty() {
-                    storage.push((address, words));
-                }
-                (address, original.map(Into::into), present.map(Into::into))
-            })
-            .collect::<Vec<_>>();
         let bundle = BundleState::new(
-            state,
-            storage,
-            reverts.into_iter().map(|(_, reverts)| {
-                // does not need to be sorted, it is done when taking reverts.
-                let mut storage = Vec::with_capacity(reverts.len());
-                let accounts = reverts
-                    .into_iter()
-                    .map(|(address, (original, words))| {
-                        if !words.is_empty() {
-                            storage.push((
-                                address,
-                                words.into_iter().map(|entry| (entry.key, entry.value)),
-                            ));
-                        }
-                        (address, original.map(|i| i.map(Into::into)))
-                    })
-                    .collect::<Vec<_>>();
-                (accounts, storage)
+            state_init.into_iter().map(|(address, (original, present))| {
+                (address, original.map(Into::into), present.map(Into::into))
+            }),
+            storage_init,
+            // does not need to be sorted, it is done when taking reverts.
+            reverts.into_iter().map(|(_, BlockRevertsInit { accounts, storage })| {
+                (
+                    accounts
+                        .into_iter()
+                        .map(|(address, original)| (address, Some(original.map(Into::into)))),
+                    storage.into_iter().map(|(account, words)| {
+                        (account, words.into_iter().map(|entry| (entry.key, entry.value)))
+                    }),
+                )
             }),
             contracts_init.into_iter().map(|(code_hash, bytecode)| (code_hash, bytecode.0)),
         );

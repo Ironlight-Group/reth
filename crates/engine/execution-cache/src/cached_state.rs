@@ -1054,7 +1054,7 @@ impl ExecutionCache {
     /// Gets storage from cache, or inserts using the provided function.
     pub fn get_or_try_insert_storage_with<E>(
         &self,
-        address: Address,
+        address: AccountKey,
         key: WordIndex,
         f: impl FnOnce() -> Result<StorageValue, E>,
     ) -> Result<CachedStatus<StorageValue>, E> {

@@ -1,7 +1,7 @@
 use alloy_primitives::{
     keccak256,
     map::{B256Map, HashSet},
-    Address, BlockNumber, B256,
+    BlockNumber, B256,
 };
 use core::ops::RangeInclusive;
 use reth_db_api::{
@@ -10,6 +10,7 @@ use reth_db_api::{
     tables,
     transaction::DbTx,
 };
+use reth_primitives_traits::AccountKey;
 use reth_storage_api::{ChangeSetReader, DBProvider, StorageChangeSetReader};
 use reth_storage_errors::provider::ProviderError;
 use reth_trie::{
@@ -53,12 +54,12 @@ where
     // Rows are ordered by `BlockNumberAddress`, so all slots of one account arrive consecutively.
     // Memoizing the last address avoids re-hashing it once per slot; the repeated account prefix
     // insert can be skipped because `PrefixSetMut::freeze` deduplicates anyway.
-    let mut last_address: Option<(Address, B256)> = None;
+    let mut last_address: Option<(AccountKey, B256)> = None;
     for (BlockNumberAddress((_, address)), storage_entry) in storage_changesets {
         let hashed_address = match last_address {
             Some((last, hashed)) if last == address => hashed,
             _ => {
-                let hashed = keccak256(address);
+                let hashed = keccak256(address.to_be_bytes());
                 account_prefix_set.insert(Nibbles::unpack(hashed));
                 last_address = Some((address, hashed));
                 hashed
@@ -67,7 +68,7 @@ where
         storage_prefix_sets
             .entry(hashed_address)
             .or_default()
-            .insert(Nibbles::unpack(keccak256(B256::from(storage_entry.key))));
+            .insert(Nibbles::unpack(keccak256(storage_entry.key.to_be_bytes())));
     }
 
     Ok(TriePrefixSets {

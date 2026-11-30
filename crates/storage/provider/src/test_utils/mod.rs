@@ -13,7 +13,9 @@ use reth_db::{mdbx::DatabaseArguments, test_utils::TempDatabase, DatabaseEnv};
 use reth_errors::ProviderResult;
 use reth_ethereum_engine_primitives::EthEngineTypes;
 use reth_node_types::{HeaderTy, NodeTypesWithDBAdapter};
-use reth_primitives_traits::{Account, AccountKey, SealedHeader, StorageEntry, WordIndex};
+use reth_primitives_traits::{
+    account_key, Account, AccountKey, SealedHeader, StorageEntry, WordIndex,
+};
 use reth_storage_api::StorageSettingsCache;
 use reth_storage_overlay::OverlayManager;
 use reth_trie::{bundle_state::BundleState, StateRoot};
@@ -163,10 +165,12 @@ pub fn insert_genesis<N: ProviderNodeTypes<ChainSpec = ChainSpec>>(
         // Only return `Some` if there is storage.
         account.storage.map(|storage| {
             (
-                addr,
-                storage
-                    .into_iter()
-                    .map(|(key, value)| StorageEntry { key: key.into(), value: value.into() }),
+                account_key(&addr),
+                storage.into_iter().map(|(key, value)| StorageEntry {
+                    key: WordIndex::try_from(U256::from_be_bytes(key.0))
+                        .expect("test genesis keys are word indexes"),
+                    value: value.into(),
+                }),
             )
         })
     });
@@ -220,7 +224,7 @@ where
         .map(|(address, original, present, words)| {
             let words = words.into_iter().collect::<Vec<_>>();
             if !words.is_empty() {
-                storage.push((address, words));
+                storage.push((account_key(&address), words));
             }
             (address, original, present)
         })
@@ -234,7 +238,7 @@ where
                 .map(|(address, account, words)| {
                     let words = words.into_iter().collect::<Vec<_>>();
                     if !words.is_empty() {
-                        storage.push((address, words));
+                        storage.push((account_key(&address), words));
                     }
                     (address, account)
                 })

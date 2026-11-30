@@ -24,12 +24,12 @@ use reth_db_api::{
 use reth_etl::Collector;
 use reth_execution_errors::StateRootError;
 use reth_primitives_traits::{
-    Account, Bytecode, GotExpected, HashedStorageEntry, NodePrimitives, SealedHeader, StorageEntry,
-    ValueWithSubKey, WordIndexMap,
+    account_key, Account, Bytecode, GotExpected, HashedStorageEntry, NodePrimitives, SealedHeader,
+    StorageEntry, ValueWithSubKey,
 };
 use reth_provider::{
-    errors::provider::ProviderResult, providers::StaticFileWriter, BlockHashReader, BlockNumReader,
-    BundleStateInit, ChainSpecProvider, DBProvider, DatabaseProviderFactory, ExecutionOutcome,
+    errors::provider::ProviderResult, init::genesis_storage_key, providers::StaticFileWriter,
+    BlockHashReader, BlockNumReader, BlockRevertsInit, BundleStateInit, BundleStorageInit, ChainSpecProvider, DBProvider, DatabaseProviderFactory, ExecutionOutcome,
     HashingWriter, HeaderProvider, HistoryWriter, MetadataProvider, MetadataWriter,
     OriginalValuesKnown, ProviderError, RevertsInit, RocksDBProviderFactory, StageCheckpointReader,
     StageCheckpointWriter, StateWriteConfig, StateWriter, StaticFileProviderFactory,
@@ -385,8 +385,8 @@ where
     let capacity = alloc.size_hint().1.unwrap_or(0);
     let mut state_init: BundleStateInit =
         AddressMap::with_capacity_and_hasher(capacity, Default::default());
-    let mut reverts_init: AddressMap<_> =
-        AddressMap::with_capacity_and_hasher(capacity, Default::default());
+    let mut storage_init = BundleStorageInit::default();
+    let mut reverts_init = BlockRevertsInit::default();
     let mut contracts: B256Map<Bytecode> =
         B256Map::with_capacity_and_hasher(capacity, Default::default());
 
@@ -407,34 +407,31 @@ where
             None
         };
 
-        // get state
-        let storage = account
-            .storage
-            .as_ref()
-            .map(|m| {
-                m.iter()
-                    .map(|(key, value)| {
-                        let value = U256::from_be_bytes(value.0);
-                        ((*key).into(), (U256::ZERO, value))
-                    })
-                    .collect::<WordIndexMap<_>>()
-            })
-            .unwrap_or_default();
+        if let Some(storage) = &account.storage {
+            for (key, value) in storage {
+                let (owner, word) = genesis_storage_key(address, key)?;
+                storage_init
+                    .entry(owner)
+                    .or_default()
+                    .insert(word, (U256::ZERO, U256::from_be_bytes(value.0)));
+                reverts_init
+                    .storage
+                    .entry(owner)
+                    .or_default()
+                    .push(StorageEntry::new(word, U256::ZERO));
+            }
+        }
 
-        reverts_init.insert(
-            *address,
-            (Some(None), storage.keys().map(|k| StorageEntry::new(*k, U256::ZERO)).collect()),
-        );
+        reverts_init.accounts.insert(*address, None);
 
-        state_init.insert(
-            *address,
-            (None, Some(Account { bytecode_hash, ..Account::from(account) }), storage),
-        );
+        state_init
+            .insert(*address, (None, Some(Account { bytecode_hash, ..Account::from(account) })));
     }
     let all_reverts_init: RevertsInit = HashMap::from_iter([(block, reverts_init)]);
 
     let execution_outcome = ExecutionOutcome::new_init(
         state_init,
+        storage_init,
         all_reverts_init,
         contracts,
         Vec::default(),
@@ -470,15 +467,17 @@ where
     let alloc_storage = alloc.filter_map(|(addr, account)| {
         // only return Some if there is storage
         account.storage.as_ref().map(|storage| {
-            (
-                *addr,
-                storage
-                    .iter()
-                    .map(|(&key, &value)| StorageEntry { key: key.into(), value: value.into() }),
-            )
+            storage
+                .iter()
+                .map(|(key, &value)| {
+                    let (_, word) = genesis_storage_key(addr, key)?;
+                    Ok(StorageEntry { key: word, value: value.into() })
+                })
+                .collect::<ProviderResult<Vec<_>>>()
+                .map(|words| (account_key(addr), words))
         })
     });
-    provider.insert_storage_for_hashing(alloc_storage)?;
+    provider.insert_storage_for_hashing(alloc_storage.collect::<ProviderResult<Vec<_>>>()?)?;
 
     trace!(target: "reth::cli", "Inserted storage hashes");
 
@@ -1114,11 +1113,12 @@ fn write_account_to_db<TX: DbTx + DbTxMut>(
 
         for (&key, &value) in storage {
             let value_u256 = U256::from_be_bytes(value.0);
+            let (owner, word) = genesis_storage_key(address, &key)?;
 
             let previous_value = replace_storage_slot(
                 &mut plain_storage_cursor,
-                *address,
-                StorageEntry { key: key.into(), value: value_u256 },
+                owner,
+                StorageEntry { key: word, value: value_u256 },
             )?;
             replace_storage_slot(
                 &mut hashed_storage_cursor,
@@ -1128,12 +1128,12 @@ fn write_account_to_db<TX: DbTx + DbTxMut>(
 
             // storage changeset — sorted by (block, address), then by key via append_dup
             storage_cs_cursor.append_dup(
-                BlockNumberAddress((block, *address)),
-                StorageEntry { key: key.into(), value: previous_value.unwrap_or_default() },
+                BlockNumberAddress((block, owner)),
+                StorageEntry { key: word, value: previous_value.unwrap_or_default() },
             )?;
 
             // storage history
-            let history_key = StorageShardedKey::new(*address, key.into(), u64::MAX);
+            let history_key = StorageShardedKey::new(owner, word, u64::MAX);
             let storage_history = if previous_value.is_some() {
                 history_shard_with_block(
                     tx.get::<tables::StoragesHistory>(history_key.clone())?,
@@ -1213,6 +1213,7 @@ where
 
         for (&key, &value) in storage {
             let value_u256 = U256::from_be_bytes(value.0);
+            let (owner, word) = genesis_storage_key(address, &key)?;
 
             let previous_value = replace_storage_slot(
                 &mut hashed_storage_cursor,
@@ -1222,13 +1223,13 @@ where
 
             storage_changeset_writer.append_storage_changeset_entry(
                 reth_db_api::models::StorageBeforeTx {
-                    address: *address,
-                    key: key.into(),
+                    address: owner,
+                    key: word,
                     value: previous_value.unwrap_or_default(),
                 },
             )?;
 
-            let history_key = StorageShardedKey::new(*address, key.into(), u64::MAX);
+            let history_key = StorageShardedKey::new(owner, word, u64::MAX);
             if previous_value.is_some() {
                 let storage_history = history_shard_with_block(
                     history_batch.get::<tables::StoragesHistory>(history_key.clone())?,
