@@ -1473,20 +1473,13 @@ mod tests {
 
         // The account and slot were last written before the changeset files start, so they have
         // no history index entry and only live in plain state.
-        let hashed_address = alloy_primitives::keccak256(address);
         let provider_rw = factory.provider_rw().unwrap();
+        provider_rw.tx_ref().put::<tables::PlainAccountState>(address, account.clone()).unwrap();
         provider_rw
             .tx_ref()
-            .put::<tables::HashedAccounts>(hashed_address, account.clone())
-            .unwrap();
-        provider_rw
-            .tx_ref()
-            .put::<tables::HashedStorages>(
-                hashed_address,
-                reth_primitives_traits::HashedStorageEntry {
-                    key: alloy_primitives::keccak256(B256::from(storage_key)),
-                    value: storage,
-                },
+            .put::<tables::PlainStorageState>(
+                address,
+                reth_primitives_traits::StorageEntry { key: storage_key, value: storage },
             )
             .unwrap();
         provider_rw.commit().unwrap();
