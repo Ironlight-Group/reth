@@ -67,7 +67,7 @@ where
         storage_prefix_sets
             .entry(hashed_address)
             .or_default()
-            .insert(Nibbles::unpack(keccak256(storage_entry.key)));
+            .insert(Nibbles::unpack(keccak256(B256::from(storage_entry.key))));
     }
 
     Ok(TriePrefixSets {

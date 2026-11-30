@@ -30,7 +30,9 @@ use crate::{
 use alloy_consensus::Header;
 use alloy_primitives::{Address, BlockHash, BlockNumber, TxHash, TxNumber, B256};
 use reth_ethereum_primitives::{Receipt, TransactionSigned};
-use reth_primitives_traits::{Account, Bytecode, StorageEntry};
+use reth_primitives_traits::{
+    Account, AccountKey, Bytecode, HashedStorageEntry, StorageEntry, WordIndex,
+};
 use reth_prune_types::{PruneCheckpoint, PruneSegment};
 use reth_stages_types::StageCheckpoint;
 use reth_trie_common::{
@@ -408,9 +410,9 @@ tables! {
 
     /// Stores the current value of a storage key.
     table PlainStorageState {
-        type Key = Address;
+        type Key = AccountKey;
         type Value = StorageEntry;
-        type SubKey = B256;
+        type SubKey = WordIndex;
     }
 
     /// Stores pointers to block changeset with changes for each account key.
@@ -468,7 +470,7 @@ tables! {
     table StorageChangeSets {
         type Key = BlockNumberAddress;
         type Value = StorageEntry;
-        type SubKey = B256;
+        type SubKey = WordIndex;
     }
 
     /// Stores the current state of an [`Account`] indexed with `keccak256Address`
@@ -486,7 +488,7 @@ tables! {
     /// Benefit for merklization is that hashed addresses/keys are sorted.
     table HashedStorages {
         type Key = B256;
-        type Value = StorageEntry;
+        type Value = HashedStorageEntry;
         type SubKey = B256;
     }
 

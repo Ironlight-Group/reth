@@ -1,5 +1,5 @@
 use crate::{
-    bundle_state::BundleAccount,
+    bundle_state::{BundleAccount, BundleStorage},
     prefix_set::{PrefixSetMut, TriePrefixSetsMut},
     utils::{extend_sorted_vec, kway_merge_disjoint_sorted, kway_merge_sorted},
     KeyHasher, MultiProofTargets, Nibbles,
@@ -36,32 +36,33 @@ impl HashedPostState {
         }
     }
 
-    /// Initialize [`HashedPostState`] from bundle state.
-    /// Hashes all changed accounts and storage entries that are currently stored in the bundle
-    /// state.
+    /// Initialize [`HashedPostState`] from the accounts and the storage of a bundle state.
+    ///
+    /// Hashes every changed account and every storage word the bundle holds. Storage carries no
+    /// account status, so an account's words are hashed whether or not `state` names the account.
     #[inline]
     pub fn from_bundle_state<'a, KH: KeyHasher>(
         state: impl IntoIterator<Item = (&'a Address, &'a BundleAccount)>,
+        storage: &BundleStorage,
     ) -> Self {
-        state
-            .into_iter()
-            .map(|(address, account)| {
-                let hashed_address = KH::hash_key(address);
-                let hashed_account = account.info.as_ref().map(Into::into);
-                let hashed_storage = HashedStorage::from_iter(
-                    account
-                        .storage
-                        .iter()
-                        .map(|(slot, value)| (keccak256(B256::from(*slot)), value.present_value)),
-                );
-
-                (
-                    hashed_address,
-                    hashed_account,
-                    (!hashed_storage.is_empty()).then_some(hashed_storage),
-                )
-            })
-            .collect()
+        let mut hashed_state = Self::default();
+        for (address, account) in state {
+            hashed_state
+                .accounts
+                .insert(KH::hash_key(address), account.info.as_ref().map(Into::into));
+        }
+        for (account, words) in storage {
+            if words.is_empty() {
+                continue
+            }
+            let hashed_storage = HashedStorage::from_iter(
+                words
+                    .iter()
+                    .map(|(word, value)| (keccak256(B256::from(*word)), value.present_value)),
+            );
+            hashed_state.storages.insert(KH::hash_key(account), hashed_storage);
+        }
+        hashed_state
     }
 
     /// Construct [`HashedPostState`] from a single [`HashedStorage`].
@@ -834,17 +835,6 @@ mod tests {
     use alloy_primitives::Bytes;
     use evm2::{bytecode::Bytecode, evm::AccountInfo};
 
-    fn bundle_hashed_storage(account: &BundleAccount) -> Option<HashedStorage> {
-        let address = Address::ZERO;
-        let mut state =
-            HashedPostState::from_bundle_state::<KeccakKeyHasher>([(&address, account)]);
-        state.storages.remove(&keccak256(address))
-    }
-
-    fn changed_storage(original: U256, present: U256) -> StorageWithOriginalValues {
-        core::iter::once((U256::ONE, StorageSlot::new_changed(original, present))).collect()
-    }
-
     #[test]
     fn test_hashed_post_state_from_bundle_state() {
         // Prepare a random Ethereum address as a key for the account.
@@ -859,15 +849,16 @@ mod tests {
             ..Default::default()
         };
 
-        let mut storage = StorageWithOriginalValues::default();
-        storage
-            .insert(U256::ONE, StorageSlot { present_value: U256::from(4), ..Default::default() });
+        let mut words = StorageWithOriginalValues::default();
+        words.insert(U256::ONE, StorageSlot { present_value: U256::from(4), ..Default::default() });
 
-        // Create a `BundleAccount` struct to represent the account and its storage.
+        // An account that holds storage and no account change.
+        let storage_only = Address::random();
+        let storage = BundleStorage::from_iter([(address, words.clone()), (storage_only, words)]);
+
         let account = BundleAccount {
             status: AccountStatus::Changed,
             info: Some(account_info.clone()),
-            storage,
             original_info: None,
         };
 
@@ -875,78 +866,24 @@ mod tests {
         let state = vec![(&address, &account)];
 
         // Convert the bundle state into a hashed post state.
-        let hashed_state = HashedPostState::from_bundle_state::<KeccakKeyHasher>(state);
+        let hashed_state = HashedPostState::from_bundle_state::<KeccakKeyHasher>(state, &storage);
 
         // Validate the hashed post state.
         assert_eq!(hashed_state.accounts.len(), 1);
-        assert_eq!(hashed_state.storages.len(), 1);
+        assert_eq!(hashed_state.storages.len(), 2);
+        let hashed_slot = keccak256(B256::with_last_byte(1));
+        for account in [address, storage_only] {
+            assert_eq!(
+                hashed_state.storages[&keccak256(account)].storage[&hashed_slot],
+                U256::from(4)
+            );
+        }
 
         // Validate the account info.
         assert_eq!(
             *hashed_state.accounts.get(&keccak256(address)).unwrap(),
             Some(Account::from(&account_info))
         );
-    }
-
-    #[test]
-    fn destroyed_prefunded_account_without_storage_emits_no_storage() {
-        let original_info = AccountInfo { balance: U256::ONE, ..Default::default() };
-        let account = BundleAccount::new(
-            Some(original_info),
-            None,
-            StorageWithOriginalValues::default(),
-            AccountStatus::Destroyed,
-        );
-
-        assert!(bundle_hashed_storage(&account).is_none());
-    }
-
-    #[test]
-    fn destroyed_accounts_emit_zero_storage_changes() {
-        let existing_contract =
-            AccountInfo { code_hash: B256::repeat_byte(0x01), ..Default::default() };
-        let legacy_empty_account = AccountInfo::default();
-        let prefunded_account = AccountInfo { balance: U256::ONE, ..Default::default() };
-
-        for original_info in
-            [Some(existing_contract), Some(legacy_empty_account), Some(prefunded_account), None]
-        {
-            let account = BundleAccount::new(
-                original_info,
-                None,
-                changed_storage(U256::from(2), U256::ZERO),
-                AccountStatus::Destroyed,
-            );
-
-            let storage = bundle_hashed_storage(&account).unwrap();
-            let hashed_slot = keccak256(B256::with_last_byte(1));
-            assert_eq!(storage.storage[&hashed_slot], U256::ZERO);
-        }
-    }
-
-    #[test]
-    fn destroyed_recreated_accounts_preserve_storage() {
-        let value = U256::from(2);
-        let new_account = BundleAccount::new(
-            None,
-            Some(AccountInfo::default()),
-            changed_storage(U256::ZERO, value),
-            AccountStatus::DestroyedChanged,
-        );
-        let original_info =
-            AccountInfo { code_hash: B256::repeat_byte(0x01), ..Default::default() };
-        let existing_account = BundleAccount::new(
-            Some(original_info),
-            Some(AccountInfo::default()),
-            changed_storage(U256::ZERO, value),
-            AccountStatus::DestroyedChanged,
-        );
-
-        let new_storage = bundle_hashed_storage(&new_account).unwrap();
-        let existing_storage = bundle_hashed_storage(&existing_account).unwrap();
-        let hashed_slot = keccak256(B256::with_last_byte(1));
-        assert_eq!(new_storage.storage[&hashed_slot], value);
-        assert_eq!(existing_storage.storage[&hashed_slot], value);
     }
 
     #[test]

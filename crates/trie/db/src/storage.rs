@@ -48,7 +48,7 @@ where
         provider.storage_changesets_range(from..=tip)?
     {
         if storage_address == address {
-            let hashed_slot = keccak256(storage_change.key);
+            let hashed_slot = keccak256(B256::from(storage_change.key));
             if let hash_map::Entry::Vacant(entry) = storage.storage.entry(hashed_slot) {
                 entry.insert(storage_change.value);
             }
@@ -163,8 +163,8 @@ mod tests {
         assert!(!provider.cached_storage_settings().use_hashed_state());
 
         let address = Address::with_last_byte(42);
-        let slot1 = B256::with_last_byte(100);
-        let slot2 = B256::with_last_byte(200);
+        let slot1 = U256::from(100);
+        let slot2 = U256::from(200);
 
         append_headers_to_static_files(&factory, 5);
 
@@ -192,8 +192,8 @@ mod tests {
 
         let result = hashed_storage_from_reverts_with_provider(&*provider, address, 1).unwrap();
 
-        let hashed_slot1 = keccak256(slot1);
-        let hashed_slot2 = keccak256(slot2);
+        let hashed_slot1 = keccak256(B256::from(slot1));
+        let hashed_slot2 = keccak256(B256::from(slot2));
 
         assert_eq!(result.storage.len(), 2);
         assert_eq!(result.storage.get(&hashed_slot1), Some(&U256::from(10)));
@@ -211,10 +211,10 @@ mod tests {
         assert!(provider.cached_storage_settings().is_v2());
 
         let address = Address::with_last_byte(42);
-        let plain_slot1 = B256::with_last_byte(100);
-        let plain_slot2 = B256::with_last_byte(200);
-        let hashed_slot1 = keccak256(plain_slot1);
-        let hashed_slot2 = keccak256(plain_slot2);
+        let plain_slot1 = U256::from(100);
+        let plain_slot2 = U256::from(200);
+        let hashed_slot1 = keccak256(B256::from(plain_slot1));
+        let hashed_slot2 = keccak256(B256::from(plain_slot2));
 
         append_headers_to_static_files(&factory, 5);
 

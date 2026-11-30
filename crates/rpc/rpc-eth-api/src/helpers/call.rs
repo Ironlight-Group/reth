@@ -195,9 +195,7 @@ pub trait EthCall: EstimateCall + LoadBlock + FullEthApiTypes {
                         if let Some(simulation_state) = simulation_state.as_mut() &&
                             let Some(changes) = changes
                         {
-                            simulation_state
-                                .extend(&state_provider, &changes)
-                                .map_err(Self::Error::from_eth_err)?;
+                            simulation_state.extend(&changes);
                         }
                     }
 

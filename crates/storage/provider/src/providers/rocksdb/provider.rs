@@ -3,7 +3,7 @@ use crate::providers::{compute_history_rank, needs_prev_shard_check, HistoryInfo
 use alloy_consensus::transaction::TxHashRef;
 use alloy_primitives::{
     map::{AddressMap, HashMap},
-    Address, BlockNumber, TxNumber, B256,
+    Address, BlockNumber, TxNumber,
 };
 use itertools::Itertools;
 use metrics::Label;
@@ -19,7 +19,7 @@ use reth_db_api::{
     table::{Compress, Decode, Decompress, Encode, Table},
     tables, BlockNumberList, DatabaseError,
 };
-use reth_primitives_traits::{BlockBody as _, FastInstant as Instant};
+use reth_primitives_traits::{AccountKey, BlockBody as _, FastInstant as Instant, WordIndex};
 use reth_prune_types::PruneMode;
 use reth_storage_errors::{
     db::{DatabaseErrorInfo, DatabaseWriteError, DatabaseWriteOperation, LogLevel},
@@ -1317,7 +1317,7 @@ impl RocksDBProvider {
     pub fn storage_history_shards(
         &self,
         address: Address,
-        storage_key: B256,
+        storage_key: WordIndex,
     ) -> ProviderResult<Vec<(StorageShardedKey, BlockNumberList)>> {
         let cf = self.get_cf_handle::<tables::StoragesHistory>()?;
 
@@ -1398,9 +1398,9 @@ impl RocksDBProvider {
     /// Returns a `WriteBatchWithTransaction` that can be committed later.
     pub fn unwind_storage_history_indices(
         &self,
-        storage_changesets: &[(Address, B256, BlockNumber)],
+        storage_changesets: &[(AccountKey, WordIndex, BlockNumber)],
     ) -> ProviderResult<WriteBatchWithTransaction<true>> {
-        let mut key_min_block: HashMap<(Address, B256), BlockNumber> =
+        let mut key_min_block: HashMap<(AccountKey, WordIndex), BlockNumber> =
             HashMap::with_capacity_and_hasher(storage_changesets.len(), Default::default());
         for &(address, storage_key, block_number) in storage_changesets {
             key_min_block
@@ -1588,7 +1588,7 @@ impl RocksDBProvider {
         blocks: &[ExecutedBlock<N>],
         ctx: &RocksDBWriteCtx,
     ) -> ProviderResult<()> {
-        let mut storage_history: BTreeMap<(Address, B256), Vec<u64>> = BTreeMap::new();
+        let mut storage_history: BTreeMap<(AccountKey, WordIndex), Vec<u64>> = BTreeMap::new();
 
         for (block_idx, block) in blocks.iter().enumerate() {
             let block_number = ctx.first_block_number + block_idx as u64;
@@ -1598,10 +1598,9 @@ impl RocksDBProvider {
             // changesets written, ensuring history indices match changeset entries.
             for storage_block_reverts in reverts.storage {
                 for revert in storage_block_reverts {
-                    for (slot, _) in revert.storage_revert {
-                        let plain_key = B256::from(slot);
+                    for (word, _) in revert.storage_revert {
                         storage_history
-                            .entry((revert.address, plain_key))
+                            .entry((revert.account, word))
                             .or_default()
                             .push(block_number);
                     }
@@ -1631,7 +1630,7 @@ impl RocksDBProvider {
     fn storage_history_shards_to_put(
         &self,
         address: Address,
-        storage_key: B256,
+        storage_key: WordIndex,
         indices: Vec<u64>,
     ) -> ProviderResult<Vec<(StorageShardedKey, BlockNumberList)>> {
         if indices.is_empty() {
@@ -1788,8 +1787,8 @@ impl<'db> RocksReadSnapshot<'db> {
     /// History entries above it are ignored even if they already exist in `RocksDB`.
     pub fn storage_history_info(
         &self,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
         block_number: BlockNumber,
         lowest_available_block_number: Option<BlockNumber>,
         visible_tip: BlockNumber,
@@ -2199,7 +2198,7 @@ impl<'a> RocksDBBatch<'a> {
     pub fn append_storage_history_shard(
         &mut self,
         address: Address,
-        storage_key: B256,
+        storage_key: WordIndex,
         indices: impl IntoIterator<Item = u64>,
     ) -> ProviderResult<()> {
         let indices: Vec<u64> = indices.into_iter().collect();
@@ -2515,7 +2514,7 @@ impl<'a> RocksDBBatch<'a> {
     pub fn prune_storage_history_to(
         &mut self,
         address: Address,
-        storage_key: B256,
+        storage_key: WordIndex,
         to_block: BlockNumber,
     ) -> ProviderResult<PruneShardOutcome> {
         let shards = self.provider.storage_history_shards(address, storage_key)?;
@@ -2542,7 +2541,7 @@ impl<'a> RocksDBBatch<'a> {
     /// for correctness and optimal performance (matches on-disk key order).
     pub fn prune_storage_history_batch(
         &mut self,
-        targets: &[((Address, B256), BlockNumber)],
+        targets: &[((AccountKey, WordIndex), BlockNumber)],
     ) -> ProviderResult<PrunedIndices> {
         if targets.is_empty() {
             return Ok(PrunedIndices::default());
@@ -2673,7 +2672,7 @@ impl<'a> RocksDBBatch<'a> {
     pub fn unwind_storage_history_to(
         &mut self,
         address: Address,
-        storage_key: B256,
+        storage_key: WordIndex,
         keep_to: BlockNumber,
     ) -> ProviderResult<()> {
         let shards = self.provider.storage_history_shards(address, storage_key)?;
@@ -2760,7 +2759,7 @@ impl<'a> RocksDBBatch<'a> {
     pub fn clear_storage_history(
         &mut self,
         address: Address,
-        storage_key: B256,
+        storage_key: WordIndex,
     ) -> ProviderResult<()> {
         let shards = self.provider.storage_history_shards(address, storage_key)?;
         for (key, _) in shards {
@@ -3171,7 +3170,7 @@ const fn current_file_descriptor_limit() -> Option<u64> {
 mod tests {
     use super::*;
     use crate::providers::HistoryInfo;
-    use alloy_primitives::{Address, Bytes, TxHash, B256};
+    use alloy_primitives::{Address, Bytes, TxHash, B256, U256};
     use reth_db_api::{
         models::{
             sharded_key::{ShardedKey, NUM_OF_INDICES_IN_SHARD},
@@ -3214,7 +3213,7 @@ mod tests {
 
         let temp_dir = TempDir::new().unwrap();
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
-        let storage_key = B256::with_last_byte(1);
+        let storage_key = U256::from(1);
         let list = BlockNumberList::new_pre_sorted([1]);
 
         // History for many addresses, then a live address after all of them.
@@ -3293,7 +3292,7 @@ mod tests {
         assert!(provider.get::<tables::AccountsHistory>(key).unwrap().is_some());
 
         // Should be able to write/read StoragesHistory
-        let key = StorageShardedKey::new(Address::ZERO, B256::ZERO, 100);
+        let key = StorageShardedKey::new(Address::ZERO, U256::ZERO, 100);
         provider.put::<tables::StoragesHistory>(key.clone(), &value).unwrap();
         assert!(provider.get::<tables::StoragesHistory>(key).unwrap().is_some());
 
@@ -3699,7 +3698,7 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
         let address = Address::repeat_byte(0x42);
-        let slot = B256::repeat_byte(0x43);
+        let slot = U256::from_be_bytes([0x43; 32]);
         let chunk = IntegerList::new([100, 200, 300]).unwrap();
         provider
             .put::<tables::AccountsHistory>(ShardedKey::new(address, u64::MAX), &chunk)
@@ -3747,7 +3746,7 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
         let address = Address::repeat_byte(0x42);
-        let slot = B256::repeat_byte(0x43);
+        let slot = U256::from_be_bytes([0x43; 32]);
         let account_key = ShardedKey::new(address, u64::MAX);
         let storage_key = StorageShardedKey::new(address, slot, u64::MAX);
         let chunk = IntegerList::new([100, 200]).unwrap();
@@ -4004,7 +4003,7 @@ mod tests {
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
 
         let address = Address::repeat_byte(0x44);
-        let slot = B256::repeat_byte(0x55);
+        let slot = U256::from_be_bytes([0x55; 32]);
         let limit = NUM_OF_INDICES_IN_SHARD;
 
         // Add exactly NUM_OF_INDICES_IN_SHARD + 1 indices to trigger a split
@@ -4036,7 +4035,7 @@ mod tests {
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
 
         let address = Address::repeat_byte(0x46);
-        let slot = B256::repeat_byte(0x57);
+        let slot = U256::from_be_bytes([0x57; 32]);
         let limit = NUM_OF_INDICES_IN_SHARD;
 
         // First batch: add NUM_OF_INDICES_IN_SHARD indices
@@ -4687,7 +4686,7 @@ mod tests {
         ];
 
         let address = Address::repeat_byte(0x42);
-        let storage_key = B256::repeat_byte(0x01);
+        let storage_key = U256::from_be_bytes([0x01; 32]);
 
         for case in CASES {
             let temp_dir = TempDir::new().unwrap();
@@ -4749,8 +4748,8 @@ mod tests {
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
 
         let address = Address::repeat_byte(0x42);
-        let slot1 = B256::repeat_byte(0x01);
-        let slot2 = B256::repeat_byte(0x02);
+        let slot1 = U256::from_be_bytes([0x01; 32]);
+        let slot2 = U256::from_be_bytes([0x02; 32]);
 
         // Two different storage slots
         let mut batch = provider.batch();
@@ -4789,7 +4788,7 @@ mod tests {
     fn test_prune_invariants() {
         // Test invariants: no empty shards, sentinel is always last
         let address = Address::repeat_byte(0x42);
-        let storage_key = B256::repeat_byte(0x01);
+        let storage_key = U256::from_be_bytes([0x01; 32]);
 
         // Test cases that exercise invariants
         #[expect(clippy::type_complexity)]
@@ -4995,8 +4994,8 @@ mod tests {
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
 
         let addr = Address::repeat_byte(0x42);
-        let slot1 = B256::repeat_byte(0x01);
-        let slot2 = B256::repeat_byte(0x02);
+        let slot1 = U256::from_be_bytes([0x01; 32]);
+        let slot2 = U256::from_be_bytes([0x02; 32]);
 
         // Setup shards
         let mut batch = provider.batch();
@@ -5045,7 +5044,7 @@ mod tests {
     fn storage_shard_layout(
         provider: &RocksDBProvider,
         address: Address,
-        storage_key: B256,
+        storage_key: U256,
     ) -> Vec<(u64, Vec<u64>)> {
         provider
             .storage_history_shards(address, storage_key)
@@ -5057,7 +5056,7 @@ mod tests {
             .collect()
     }
 
-    fn seed_three_storage_shards(provider: &RocksDBProvider, address: Address, storage_key: B256) {
+    fn seed_three_storage_shards(provider: &RocksDBProvider, address: Address, storage_key: U256) {
         let mut batch = provider.batch();
         batch
             .put::<tables::StoragesHistory>(
@@ -5086,7 +5085,7 @@ mod tests {
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
 
         let addr = Address::repeat_byte(0x42);
-        let slot = B256::repeat_byte(0x01);
+        let slot = U256::from_be_bytes([0x01; 32]);
         seed_three_storage_shards(&provider, addr, slot);
 
         // Every non-sentinel shard expires whole and the sentinel loses its lowest block.
@@ -5147,8 +5146,8 @@ mod tests {
         let provider = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
 
         let addr = Address::repeat_byte(0x42);
-        let slot1 = B256::repeat_byte(0x01);
-        let slot2 = B256::repeat_byte(0x02);
+        let slot1 = U256::from_be_bytes([0x01; 32]);
+        let slot2 = U256::from_be_bytes([0x02; 32]);
         seed_three_storage_shards(&provider, addr, slot1);
 
         let mut batch = provider.batch();

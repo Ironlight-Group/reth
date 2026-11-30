@@ -1629,7 +1629,7 @@ mod tests {
 
                 let storage_updates = update.accounts.iter().map(|account| {
                     let storage_entries = account.storage.iter().map(|(slot, value)| {
-                        StorageEntry { key: B256::from(*slot), value: value.present_value }
+                        StorageEntry { key: *slot, value: value.present_value }
                     });
                     (account.address, storage_entries)
                 });

@@ -24,7 +24,8 @@ use reth_db_api::{
 use reth_etl::Collector;
 use reth_execution_errors::StateRootError;
 use reth_primitives_traits::{
-    Account, Bytecode, GotExpected, NodePrimitives, SealedHeader, StorageEntry,
+    Account, Bytecode, GotExpected, HashedStorageEntry, NodePrimitives, SealedHeader, StorageEntry,
+    ValueWithSubKey, WordIndexMap,
 };
 use reth_provider::{
     errors::provider::ProviderResult, providers::StaticFileWriter, BlockHashReader, BlockNumReader,
@@ -414,9 +415,9 @@ where
                 m.iter()
                     .map(|(key, value)| {
                         let value = U256::from_be_bytes(value.0);
-                        (*key, (U256::ZERO, value))
+                        ((*key).into(), (U256::ZERO, value))
                     })
-                    .collect::<B256Map<_>>()
+                    .collect::<WordIndexMap<_>>()
             })
             .unwrap_or_default();
 
@@ -469,7 +470,12 @@ where
     let alloc_storage = alloc.filter_map(|(addr, account)| {
         // only return Some if there is storage
         account.storage.as_ref().map(|storage| {
-            (*addr, storage.iter().map(|(&key, &value)| StorageEntry { key, value: value.into() }))
+            (
+                *addr,
+                storage
+                    .iter()
+                    .map(|(&key, &value)| StorageEntry { key: key.into(), value: value.into() }),
+            )
         })
     });
     provider.insert_storage_for_hashing(alloc_storage)?;
@@ -989,24 +995,43 @@ where
 fn replace_storage_slot<T, C>(
     cursor: &mut C,
     key: T::Key,
-    entry: StorageEntry,
+    entry: T::Value,
 ) -> Result<Option<U256>, DatabaseError>
 where
-    T: DupSort<SubKey = B256, Value = StorageEntry>,
+    T: DupSort<Value: SlotEntry<SubKey = T::SubKey>>,
     T::Key: Clone,
+    T::SubKey: PartialEq,
     C: DbDupCursorRO<T> + DbCursorRW<T>,
 {
     let previous = cursor
-        .seek_by_key_subkey(key.clone(), entry.key)?
-        .filter(|existing| existing.key == entry.key)
-        .map(|existing| existing.value);
+        .seek_by_key_subkey(key.clone(), entry.get_subkey())?
+        .filter(|existing| existing.get_subkey() == entry.get_subkey())
+        .map(|existing| existing.slot_value());
     if previous.is_some() {
         cursor.delete_current()?;
     }
-    if !entry.value.is_zero() {
+    if !entry.slot_value().is_zero() {
         cursor.upsert(key, &entry)?;
     }
     Ok(previous)
+}
+
+/// A storage table value: a subkey and the value stored under it.
+trait SlotEntry: ValueWithSubKey {
+    /// Returns the stored value.
+    fn slot_value(&self) -> U256;
+}
+
+impl SlotEntry for StorageEntry {
+    fn slot_value(&self) -> U256 {
+        self.value
+    }
+}
+
+impl SlotEntry for HashedStorageEntry {
+    fn slot_value(&self) -> U256 {
+        self.value
+    }
 }
 
 /// Returns the last history shard of an account or slot whose existing state the dump replaces,
@@ -1093,22 +1118,22 @@ fn write_account_to_db<TX: DbTx + DbTxMut>(
             let previous_value = replace_storage_slot(
                 &mut plain_storage_cursor,
                 *address,
-                StorageEntry { key, value: value_u256 },
+                StorageEntry { key: key.into(), value: value_u256 },
             )?;
             replace_storage_slot(
                 &mut hashed_storage_cursor,
                 hashed_address,
-                StorageEntry { key: keccak256(key), value: value_u256 },
+                HashedStorageEntry { key: keccak256(key), value: value_u256 },
             )?;
 
             // storage changeset — sorted by (block, address), then by key via append_dup
             storage_cs_cursor.append_dup(
                 BlockNumberAddress((block, *address)),
-                StorageEntry { key, value: previous_value.unwrap_or_default() },
+                StorageEntry { key: key.into(), value: previous_value.unwrap_or_default() },
             )?;
 
             // storage history
-            let history_key = StorageShardedKey::new(*address, key, u64::MAX);
+            let history_key = StorageShardedKey::new(*address, key.into(), u64::MAX);
             let storage_history = if previous_value.is_some() {
                 history_shard_with_block(
                     tx.get::<tables::StoragesHistory>(history_key.clone())?,
@@ -1192,18 +1217,18 @@ where
             let previous_value = replace_storage_slot(
                 &mut hashed_storage_cursor,
                 hashed_address,
-                StorageEntry { key: keccak256(key), value: value_u256 },
+                HashedStorageEntry { key: keccak256(key), value: value_u256 },
             )?;
 
             storage_changeset_writer.append_storage_changeset_entry(
                 reth_db_api::models::StorageBeforeTx {
                     address: *address,
-                    key,
+                    key: key.into(),
                     value: previous_value.unwrap_or_default(),
                 },
             )?;
 
-            let history_key = StorageShardedKey::new(*address, key, u64::MAX);
+            let history_key = StorageShardedKey::new(*address, key.into(), u64::MAX);
             if previous_value.is_some() {
                 let storage_history = history_shard_with_block(
                     history_batch.get::<tables::StoragesHistory>(history_key.clone())?,
@@ -1451,7 +1476,7 @@ mod tests {
 
     #[test]
     fn dump_state_uses_storage_v2_destinations() {
-        let storage_key = B256::with_last_byte(3);
+        let storage_key = U256::from(3);
         let input = br#"{"address":"0x0000000000000000000000000000000000000001","balance":"0x1"}
 {"address":"0x0000000000000000000000000000000000000002","balance":"0x0","storage":{"0x0000000000000000000000000000000000000000000000000000000000000003":"0x0000000000000000000000000000000000000000000000000000000000000004"}}
 "#;
@@ -1525,7 +1550,7 @@ mod tests {
 
     #[test]
     fn dump_state_v2_resets_presnapshot_changeset_static_files() {
-        let storage_key = B256::with_last_byte(3);
+        let storage_key = U256::from(3);
         let input = br#"{"address":"0x0000000000000000000000000000000000000002","balance":"0x0","storage":{"0x0000000000000000000000000000000000000000000000000000000000000003":"0x0000000000000000000000000000000000000000000000000000000000000004"}}
 "#;
 
@@ -1746,7 +1771,7 @@ mod tests {
                 let mut expected = storage_of(address)
                     .into_iter()
                     .map(|(key, value)| {
-                        (keccak256(address), StorageEntry { key: keccak256(key), value })
+                        (keccak256(address), HashedStorageEntry { key: keccak256(key), value })
                     })
                     .collect::<Vec<_>>();
                 expected.sort_by_key(|(_, entry)| entry.key);
@@ -1774,7 +1799,7 @@ mod tests {
                     .flat_map(|address| {
                         storage_of(address)
                             .into_iter()
-                            .map(|(key, value)| (*address, StorageEntry { key, value }))
+                            .map(|(key, value)| (*address, StorageEntry { key: key.into(), value }))
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(plain_storage, expected);
@@ -1798,7 +1823,7 @@ mod tests {
             let pre_image = |address, key, value: B256| {
                 (
                     BlockNumberAddress((10, address)),
-                    StorageEntry { key: slot(key), value: U256::from_be_bytes(value.0) },
+                    StorageEntry { key: slot(key).into(), value: U256::from_be_bytes(value.0) },
                 )
             };
             assert_eq!(
@@ -1844,7 +1869,7 @@ mod tests {
                 ]
             );
             let slot_history = |address, key, list: &[u64]| {
-                (StorageShardedKey::new(address, slot(key), u64::MAX), blocks(list))
+                (StorageShardedKey::new(address, slot(key).into(), u64::MAX), blocks(list))
             };
             assert_eq!(
                 storages_history,
@@ -1969,7 +1994,7 @@ mod tests {
     fn init_genesis_history() {
         let address_with_balance = Address::with_last_byte(1);
         let address_with_storage = Address::with_last_byte(2);
-        let storage_key = B256::with_last_byte(1);
+        let storage_key = U256::from(1);
         let chain_spec = Arc::new(ChainSpec {
             chain: Chain::from_id(1),
             genesis: Genesis {
@@ -1981,7 +2006,7 @@ mod tests {
                     (
                         address_with_storage,
                         GenesisAccount {
-                            storage: Some(BTreeMap::from([(storage_key, B256::random())])),
+                            storage: Some(BTreeMap::from([(storage_key.into(), B256::random())])),
                             ..Default::default()
                         },
                     ),

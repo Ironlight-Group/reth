@@ -316,7 +316,7 @@ async fn storage_range_roundtrip_carries_rlp_values_and_proof() {
     let address = Address::random();
     let account = Account { nonce: 1, balance: U256::ONE, ..Default::default() };
     let slots: Vec<StorageEntry> = (0..6u8)
-        .map(|i| StorageEntry { key: B256::with_last_byte(i), value: U256::from(i as u64 + 1) })
+        .map(|i| StorageEntry { key: U256::from(i), value: U256::from(i as u64 + 1) })
         .collect();
 
     let provider_rw = factory.provider_rw().unwrap();
@@ -335,7 +335,7 @@ async fn storage_range_roundtrip_carries_rlp_values_and_proof() {
 
     let hashed_address = keccak256(address);
     let mut expected: Vec<_> =
-        slots.iter().map(|entry| (keccak256(entry.key), entry.value)).collect();
+        slots.iter().map(|entry| (keccak256(B256::from(entry.key)), entry.value)).collect();
     expected.sort_by_key(|(hash, _)| *hash);
 
     // A bounded, non-zero origin needs a boundary proof: request the middle third of the range.
@@ -386,7 +386,7 @@ async fn storage_range_empty_window_returns_boundary_slot() {
     let address = Address::random();
     let account = Account { nonce: 1, balance: U256::ONE, ..Default::default() };
     let slots: Vec<StorageEntry> = (0..4u8)
-        .map(|i| StorageEntry { key: B256::with_last_byte(i), value: U256::from(i as u64 + 1) })
+        .map(|i| StorageEntry { key: U256::from(i), value: U256::from(i as u64 + 1) })
         .collect();
 
     let provider_rw = factory.provider_rw().unwrap();
@@ -405,7 +405,7 @@ async fn storage_range_empty_window_returns_boundary_slot() {
 
     let hashed_address = keccak256(address);
     let mut expected: Vec<_> =
-        slots.iter().map(|entry| (keccak256(entry.key), entry.value)).collect();
+        slots.iter().map(|entry| (keccak256(B256::from(entry.key)), entry.value)).collect();
     expected.sort_by_key(|(hash, _)| *hash);
 
     // A window strictly between the 2nd- and 3rd-lowest hashes contains no slots; the response
@@ -456,10 +456,10 @@ async fn storage_ranges_multi_account_bounds_only_first_account() {
         (Address::random(), Account { nonce: 2, balance: U256::from(2), ..Default::default() });
     // 2 slots for A (fits fully in the byte budget below), 5 for B (doesn't).
     let slots_a: Vec<StorageEntry> = (0..2u8)
-        .map(|i| StorageEntry { key: B256::with_last_byte(i), value: U256::from(i as u64 + 1) })
+        .map(|i| StorageEntry { key: U256::from(i), value: U256::from(i as u64 + 1) })
         .collect();
     let slots_b: Vec<StorageEntry> = (0..5u8)
-        .map(|i| StorageEntry { key: B256::with_last_byte(i), value: U256::from(i as u64 + 10) })
+        .map(|i| StorageEntry { key: U256::from(i), value: U256::from(i as u64 + 10) })
         .collect();
 
     let provider_rw = factory.provider_rw().unwrap();
@@ -484,9 +484,11 @@ async fn storage_ranges_multi_account_bounds_only_first_account() {
 
     let hashed_a = keccak256(address_a);
     let hashed_b = keccak256(address_b);
-    let mut expected_a: Vec<_> = slots_a.iter().map(|e| (keccak256(e.key), e.value)).collect();
+    let mut expected_a: Vec<_> =
+        slots_a.iter().map(|e| (keccak256(B256::from(e.key)), e.value)).collect();
     expected_a.sort_by_key(|(hash, _)| *hash);
-    let mut expected_b: Vec<_> = slots_b.iter().map(|e| (keccak256(e.key), e.value)).collect();
+    let mut expected_b: Vec<_> =
+        slots_b.iter().map(|e| (keccak256(B256::from(e.key)), e.value)).collect();
     expected_b.sort_by_key(|(hash, _)| *hash);
 
     // A's 2 slots (128 "bytes") fit fully; the remaining 96-byte budget lets B's range start but

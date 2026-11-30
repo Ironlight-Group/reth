@@ -95,32 +95,6 @@ impl<'a, DB> ExecutionWitnessRecord<'a, DB> {
                 .collect()
         };
 
-        let mut wiped_state = reth_trie_common::bundle_state::BundleState::default();
-        for (address, storage) in &self.state.cache.storage {
-            if storage.wiped {
-                let info =
-                    self.state.cache.accounts.get(address).and_then(|info| info.as_ref()).cloned();
-                wiped_state.state.insert(
-                    *address,
-                    reth_trie_common::bundle_state::BundleAccount::new(
-                        // Original existence determines whether parent storage proofs are needed.
-                        state_provider.basic_account(address)?.map(Into::into),
-                        info.clone(),
-                        Default::default(),
-                        if info.is_some() {
-                            reth_trie_common::bundle_state::AccountStatus::DestroyedChanged
-                        } else {
-                            reth_trie_common::bundle_state::AccountStatus::Destroyed
-                        },
-                    ),
-                );
-            }
-        }
-        if !wiped_state.is_empty() {
-            self.additional_state
-                .get_or_insert_default()
-                .extend(state_provider.hashed_post_state(&wiped_state)?);
-        }
         let (hashed_state, keys) = self.hashed_post_state();
         let state = state_provider.witness(Default::default(), hashed_state, mode)?;
         Ok(ExecutionWitness { state, codes, keys, ..Default::default() })

@@ -9,7 +9,7 @@ use alloy_primitives::{
 use alloy_rlp::EMPTY_STRING_CODE;
 use reth_db::{cursor::DbCursorRW, tables};
 use reth_db_api::transaction::DbTxMut;
-use reth_primitives_traits::{Account, StorageEntry};
+use reth_primitives_traits::{Account, HashedStorageEntry, StorageEntry};
 use reth_provider::{test_utils::create_test_provider_factory, HashingWriter};
 use reth_storage_api::StorageSettingsCache;
 use reth_trie::{
@@ -123,8 +123,8 @@ fn includes_nodes_for_destroyed_storage_nodes() {
 
     let address = Address::random();
     let hashed_address = keccak256(address);
-    let slot = B256::random();
-    let hashed_slot = keccak256(slot);
+    let slot = U256::from_be_bytes(B256::random().0);
+    let hashed_slot = keccak256(B256::from(slot));
 
     // Insert account and slot into database
     provider.insert_account_for_hashing([(address, Some(Account::default()))]).unwrap();
@@ -179,10 +179,10 @@ fn correctly_decodes_branch_node_values() {
     let mut hashed_storage_cursor =
         provider.tx_ref().cursor_dup_write::<tables::HashedStorages>().unwrap();
     hashed_storage_cursor
-        .upsert(hashed_address, &StorageEntry { key: hashed_slot1, value: U256::ONE })
+        .upsert(hashed_address, &HashedStorageEntry { key: hashed_slot1, value: U256::ONE })
         .unwrap();
     hashed_storage_cursor
-        .upsert(hashed_address, &StorageEntry { key: hashed_slot2, value: U256::ONE })
+        .upsert(hashed_address, &HashedStorageEntry { key: hashed_slot2, value: U256::ONE })
         .unwrap();
 
     reth_trie_db::with_adapter!(provider, |A| {
@@ -226,7 +226,7 @@ fn skips_storage_root_node_for_account_only_changes_in_canonical_mode() {
 
     let address = Address::random();
     let hashed_address = keccak256(address);
-    let slot = B256::random();
+    let slot = U256::from_be_bytes(B256::random().0);
 
     provider
         .insert_account_for_hashing([(
@@ -319,10 +319,10 @@ fn canonical_mode_handles_mixed_storage_inserts_and_removals() {
     let mut hashed_storage_cursor =
         provider.tx_ref().cursor_dup_write::<tables::HashedStorages>().unwrap();
     hashed_storage_cursor
-        .upsert(hashed_address, &StorageEntry { key: removed_slot, value: U256::ONE })
+        .upsert(hashed_address, &HashedStorageEntry { key: removed_slot, value: U256::ONE })
         .unwrap();
     hashed_storage_cursor
-        .upsert(hashed_address, &StorageEntry { key: retained_slot, value: U256::from(2) })
+        .upsert(hashed_address, &HashedStorageEntry { key: retained_slot, value: U256::from(2) })
         .unwrap();
 
     reth_trie_db::with_adapter!(provider, |A| {

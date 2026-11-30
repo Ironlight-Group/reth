@@ -650,7 +650,7 @@ mod tests {
         tables,
         transaction::DbTxMut,
     };
-    use reth_primitives_traits::{Account, StorageEntry};
+    use reth_primitives_traits::{Account, HashedStorageEntry, StorageEntry};
     use reth_provider::{
         test_utils::create_test_provider_factory, BlockWriter, StaticFileProviderFactory,
         StaticFileSegment, StaticFileWriter,
@@ -690,7 +690,7 @@ mod tests {
     }
 
     fn test_storage(slot: u64, value: u64) -> StorageEntry {
-        StorageEntry { key: B256::from(U256::from(slot)), value: U256::from(value) }
+        StorageEntry { key: U256::from(slot), value: U256::from(value) }
     }
 
     fn seed_headers(
@@ -1180,7 +1180,7 @@ mod tests {
         let provider = factory.provider_rw().unwrap();
         let address = Address::with_last_byte(1);
         let hashed_address = keccak256(address);
-        let slot1 = B256::with_last_byte(1);
+        let slot1 = U256::from(1);
         let slot2 = B256::with_last_byte(2);
         let account1 = test_account(10);
         let account2 = test_account(20);
@@ -1191,14 +1191,14 @@ mod tests {
             .tx_ref()
             .put::<tables::HashedStorages>(
                 hashed_address,
-                StorageEntry { key: keccak256(slot1), value: U256::from(25) },
+                HashedStorageEntry { key: keccak256(B256::from(slot1)), value: U256::from(25) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::HashedStorages>(
                 hashed_address,
-                StorageEntry { key: keccak256(slot2), value: U256::from(20) },
+                HashedStorageEntry { key: keccak256(slot2), value: U256::from(20) },
             )
             .unwrap();
 
@@ -1301,8 +1301,8 @@ mod tests {
 
         let provider = factory.provider_rw().unwrap();
         let address = Address::with_last_byte(1);
-        let slot1 = B256::with_last_byte(1);
-        let slot2 = B256::with_last_byte(2);
+        let slot1 = U256::from(1);
+        let slot2 = U256::from(2);
         let account1 = test_account(10);
         let account2 = test_account(20);
 

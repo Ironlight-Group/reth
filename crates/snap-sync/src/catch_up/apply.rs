@@ -342,7 +342,10 @@ mod tests {
             AccountCoverage::COMPLETE,
             pre.0.iter().map(|(address, account)| (*address, account.clone())),
         );
-        let executed = HashedPostState::from_bundle_state::<KeccakKeyHasher>(&output.state.state);
+        let executed = HashedPostState::from_bundle_state::<KeccakKeyHasher>(
+            &output.state.state,
+            &output.state.storage,
+        );
 
         let post = fold(pre.clone(), &update.state);
         assert!(update.unresolved.is_empty());

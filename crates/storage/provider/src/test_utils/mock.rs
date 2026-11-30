@@ -16,7 +16,7 @@ use alloy_eips::{BlockHashOrNumber, BlockId, BlockNumHash, BlockNumberOrTag};
 use alloy_primitives::{
     keccak256,
     map::{AddressMap, B256Map, HashMap},
-    Address, BlockHash, BlockNumber, Bytes, StorageKey, StorageValue, TxHash, TxNumber, B256, U256,
+    Address, BlockHash, BlockNumber, Bytes, StorageValue, TxHash, TxNumber, B256, U256,
 };
 use parking_lot::Mutex;
 use reth_chain_state::{CanonStateNotifications, CanonStateSubscriptions, ExecutedBlock};
@@ -29,8 +29,8 @@ use reth_db_api::{
 use reth_ethereum_primitives::EthPrimitives;
 use reth_execution_types::{ExecutionOutcome, RecoveredBlockAndExecutionOutput};
 use reth_primitives_traits::{
-    Account, Block, BlockBody, Bytecode, GotExpected, NodePrimitives, RecoveredBlock, SealedHeader,
-    SignerRecoverable, StorageEntry,
+    Account, AccountKey, Block, BlockBody, Bytecode, GotExpected, NodePrimitives, RecoveredBlock,
+    SealedHeader, SignerRecoverable, StorageEntry, WordIndex,
 };
 use reth_prune_types::{PruneCheckpoint, PruneModes, PruneSegment};
 use reth_stages_types::{StageCheckpoint, StageId};
@@ -466,7 +466,7 @@ impl<T: NodePrimitives, ChainSpec> StateRangeProvider for MockEthProvider<T, Cha
 pub struct ExtendedAccount {
     account: Account,
     bytecode: Option<Bytecode>,
-    storage: HashMap<StorageKey, StorageValue>,
+    storage: HashMap<WordIndex, StorageValue>,
 }
 
 impl ExtendedAccount {
@@ -491,7 +491,7 @@ impl ExtendedAccount {
     /// the value is updated.
     pub fn extend_storage(
         mut self,
-        storage: impl IntoIterator<Item = (StorageKey, StorageValue)>,
+        storage: impl IntoIterator<Item = (WordIndex, StorageValue)>,
     ) -> Self {
         self.storage.extend(storage);
         self
@@ -546,8 +546,8 @@ impl<T: NodePrimitives, ChainSpec: EthChainSpec + 'static> HistoryReader
 
     fn storage_history_info(
         &self,
-        _address: Address,
-        _storage_key: B256,
+        _address: AccountKey,
+        _storage_key: WordIndex,
         _block_number: BlockNumber,
         _lowest_available_block_number: Option<BlockNumber>,
     ) -> ProviderResult<HistoryInfo> {
@@ -1199,8 +1199,8 @@ where
 {
     fn storage(
         &self,
-        account: Address,
-        storage_key: StorageKey,
+        account: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         let lock = self.accounts.lock();
         Ok(lock.get(&account).and_then(|account| account.storage.get(&storage_key)).copied())
@@ -1357,8 +1357,8 @@ impl<T: NodePrimitives, ChainSpec: Send + Sync> StorageChangeSetReader
     fn get_storage_before_block(
         &self,
         _block_number: BlockNumber,
-        _address: Address,
-        _storage_key: B256,
+        _address: AccountKey,
+        _storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageEntry>> {
         Ok(None)
     }

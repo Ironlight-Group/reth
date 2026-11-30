@@ -334,7 +334,7 @@ where
         prev_from.balance = prev_from.balance.wrapping_sub(transfer);
 
         // deposit in receiving account and update storage
-        let (prev_to, storage): &mut (Account, BTreeMap<B256, U256>) = state.get_mut(&to).unwrap();
+        let (prev_to, storage): &mut (Account, BTreeMap<U256, U256>) = state.get_mut(&to).unwrap();
 
         let mut old_entries: Vec<_> = new_entries
             .into_iter()
@@ -400,12 +400,7 @@ pub fn random_account_change<R: Rng>(
 
 /// Generate a random storage change.
 pub fn random_storage_entry<R: Rng>(rng: &mut R, key_range: Range<u64>) -> StorageEntry {
-    let key = B256::new({
-        let n = key_range.sample_single(rng).unwrap();
-        let mut m = [0u8; 32];
-        m[24..32].copy_from_slice(&n.to_be_bytes());
-        m
-    });
+    let key = U256::from(key_range.sample_single(rng).unwrap());
     let value = U256::from(rng.random::<u64>());
 
     StorageEntry { key, value }

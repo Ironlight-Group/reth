@@ -2,9 +2,9 @@
 
 use crate::StateProvider;
 use alloc::boxed::Box;
-use alloy_primitives::{Address, BlockNumber, StorageKey, StorageValue, B256};
+use alloy_primitives::{Address, BlockNumber, StorageValue, B256};
 use core::ops::Deref;
-use reth_primitives_traits::{Account, Bytecode};
+use reth_primitives_traits::{Account, AccountKey, Bytecode, WordIndex};
 use reth_storage_errors::provider::ProviderResult;
 
 /// Provides the state necessary for EVM execution.
@@ -22,8 +22,8 @@ pub trait EvmStateProvider {
     /// Returns the storage value of the given account and slot.
     fn storage(
         &self,
-        account: Address,
-        storage_key: StorageKey,
+        account: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>>;
 }
 
@@ -57,8 +57,8 @@ impl<P: StateProvider> EvmStateProvider for EvmStateProviderAdapter<P> {
 
     fn storage(
         &self,
-        account: Address,
-        storage_key: StorageKey,
+        account: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         self.0.storage(account, storage_key)
     }

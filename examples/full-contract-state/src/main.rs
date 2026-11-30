@@ -81,9 +81,9 @@ pub fn extract_contract_state<P: DBProvider + StorageSettingsCache>(
     } else {
         let mut cursor = provider.tx_ref().cursor_dup_read::<tables::PlainStorageState>()?;
         if let Some((_, first_entry)) = cursor.seek_exact(contract_address)? {
-            storage.insert(first_entry.key, first_entry.value);
+            storage.insert(first_entry.key.into(), first_entry.value);
             while let Some((_, entry)) = cursor.next_dup()? {
-                storage.insert(entry.key, entry.value);
+                storage.insert(entry.key.into(), entry.value);
             }
         }
     }

@@ -2,9 +2,9 @@ use alloc::{
     collections::{BTreeMap, BTreeSet},
     vec::Vec,
 };
-use alloy_primitives::{Address, BlockNumber, B256};
+use alloy_primitives::BlockNumber;
 use core::ops::RangeInclusive;
-use reth_primitives_traits::StorageEntry;
+use reth_primitives_traits::{AccountKey, StorageEntry, WordIndex};
 use reth_storage_errors::provider::ProviderResult;
 
 /// Storage reader
@@ -13,14 +13,14 @@ pub trait StorageReader: Send {
     /// Get plainstate storages for addresses and storage keys.
     fn plain_state_storages(
         &self,
-        addresses_with_keys: impl IntoIterator<Item = (Address, impl IntoIterator<Item = B256>)>,
-    ) -> ProviderResult<Vec<(Address, Vec<StorageEntry>)>>;
+        addresses_with_keys: impl IntoIterator<Item = (AccountKey, impl IntoIterator<Item = WordIndex>)>,
+    ) -> ProviderResult<Vec<(AccountKey, Vec<StorageEntry>)>>;
 
     /// Iterate over storage changesets and return all storage slots that were changed.
     fn changed_storages_with_range(
         &self,
         range: RangeInclusive<BlockNumber>,
-    ) -> ProviderResult<BTreeMap<Address, BTreeSet<B256>>>;
+    ) -> ProviderResult<BTreeMap<AccountKey, BTreeSet<WordIndex>>>;
 
     /// Iterate over storage changesets and return all storage slots that were changed alongside
     /// each specific set of blocks.
@@ -29,7 +29,7 @@ pub trait StorageReader: Send {
     fn changed_storages_and_blocks_with_range(
         &self,
         range: RangeInclusive<BlockNumber>,
-    ) -> ProviderResult<BTreeMap<(Address, B256), Vec<u64>>>;
+    ) -> ProviderResult<BTreeMap<(AccountKey, WordIndex), Vec<u64>>>;
 }
 
 /// Storage `ChangeSet` reader
@@ -48,8 +48,8 @@ pub trait StorageChangeSetReader: Send {
     fn get_storage_before_block(
         &self,
         block_number: BlockNumber,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageEntry>>;
 
     /// Get all storage changesets in a range of blocks.

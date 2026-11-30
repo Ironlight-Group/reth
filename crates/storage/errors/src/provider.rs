@@ -4,7 +4,9 @@ use alloy_eips::{BlockHashOrNumber, HashOrNumber};
 use alloy_primitives::{Address, BlockHash, BlockNumber, TxNumber, B256};
 use derive_more::Display;
 use reth_codecs::DecompressError;
-use reth_primitives_traits::{transaction::signed::RecoveryError, GotExpected};
+use reth_primitives_traits::{
+    transaction::signed::RecoveryError, AccountKey, GotExpected, WordIndex,
+};
 use reth_prune_types::PruneSegmentError;
 use reth_static_file_types::StaticFileSegment;
 
@@ -46,12 +48,12 @@ pub enum ProviderError {
     StorageChangesetNotFound {
         /// The block number found for the address and storage key.
         block_number: BlockNumber,
-        /// The account address.
-        address: Address,
-        /// The storage key.
+        /// The account that owns the storage.
+        address: AccountKey,
+        /// The word index.
         // NOTE: This is a Box only because otherwise this variant is 16 bytes larger than the
         // second largest (which uses `BlockHashOrNumber`).
-        storage_key: Box<B256>,
+        storage_key: Box<WordIndex>,
     },
     /// The block number was found for the given address, but the changeset was not found.
     #[error("account change set for address {address} at block #{block_number} does not exist")]

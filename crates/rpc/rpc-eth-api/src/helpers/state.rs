@@ -99,7 +99,7 @@ pub trait EthState: LoadState + SpawnBlocking {
         self.spawn_blocking_io_with_state(block_id.unwrap_or_default(), move |_, state| {
             Ok(B256::from(
                 state
-                    .storage(address, index.as_b256())
+                    .storage(address, index.as_b256().into())
                     .map_err(Self::Error::from_eth_err)?
                     .unwrap_or_default(),
             ))
@@ -136,7 +136,7 @@ pub trait EthState: LoadState + SpawnBlocking {
                     let mut values = Vec::with_capacity(slots.len());
                     for slot in &slots {
                         let value = state
-                            .storage(address, slot.as_b256())
+                            .storage(address, slot.as_b256().into())
                             .map_err(Self::Error::from_eth_err)?
                             .unwrap_or_default();
                         values.push(B256::from(value));

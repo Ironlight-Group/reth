@@ -1109,7 +1109,7 @@ mod tests {
                         addr.0[1] = i as u8;
                         StorageBeforeTx {
                             address: addr,
-                            key: B256::with_last_byte(i as u8),
+                            key: U256::from(i as u8),
                             value: U256::from(block_num * 1000 + i as u64),
                         }
                     })
@@ -1150,8 +1150,8 @@ mod tests {
         let test_address = Address::repeat_byte(1u8);
         let other_address = Address::repeat_byte(2u8);
         let missing_address = Address::repeat_byte(3u8);
-        let test_key = B256::with_last_byte(1);
-        let other_key = B256::with_last_byte(2);
+        let test_key = U256::from(1);
+        let other_key = U256::from(2);
 
         // Write changesets for multiple blocks
         {
@@ -1258,7 +1258,7 @@ mod tests {
 
                     changeset.push(StorageBeforeTx {
                         address,
-                        key: B256::with_last_byte(i as u8),
+                        key: U256::from(i as u8),
                         value: U256::from(block_num * 1000 + i as u64),
                     });
                 }
@@ -1347,9 +1347,9 @@ mod tests {
         let num_slots = 100;
         let address = Address::repeat_byte(4u8);
 
-        let mut keys: Vec<B256> = Vec::with_capacity(num_slots);
+        let mut keys: Vec<U256> = Vec::with_capacity(num_slots);
         for i in 0..num_slots {
-            keys.push(B256::with_last_byte(i as u8));
+            keys.push(U256::from(i));
         }
 
         {
@@ -1383,7 +1383,7 @@ mod tests {
             let entry = result.unwrap();
             assert_eq!(entry.key, keys[mid]);
 
-            let missing_key = B256::with_last_byte(255);
+            let missing_key = U256::from(255);
             let result = sf_rw.get_storage_before_block(block_num, address, missing_key).unwrap();
             assert!(result.is_none());
 
@@ -1403,7 +1403,7 @@ mod tests {
             .expect("Failed to create static file provider");
 
         let address = Address::repeat_byte(5u8);
-        let key = B256::with_last_byte(1);
+        let key = U256::from(1);
 
         // Write changes for a single block without calling increment_block explicitly
         // (append_storage_changeset calls it internally), then commit

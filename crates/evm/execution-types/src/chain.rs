@@ -741,7 +741,7 @@ pub(super) mod serde_bincode_compat {
 mod tests {
     use super::*;
     use alloy_consensus::TxType;
-    use alloy_primitives::{map::HashMap, Address, B256};
+    use alloy_primitives::{Address, B256};
     use evm2::evm::AccountInfo;
     use reth_ethereum_primitives::Receipt;
     use reth_trie_common::bundle_state::BundleState;
@@ -786,13 +786,9 @@ mod tests {
     fn test_number_split() {
         let execution_outcome1: ExecutionOutcome = ExecutionOutcome::new(
             BundleState::new(
-                vec![(
-                    Address::repeat_byte(2),
-                    None,
-                    Some(AccountInfo::default()),
-                    HashMap::default(),
-                )],
-                vec![vec![(Address::repeat_byte(2), None, vec![])]],
+                vec![(Address::repeat_byte(2), None, Some(AccountInfo::default()))],
+                Vec::<(Address, Vec<_>)>::new(),
+                vec![(vec![(Address::repeat_byte(2), None)], Vec::<(Address, Vec<_>)>::new())],
                 vec![],
             ),
             vec![vec![]],
@@ -802,13 +798,9 @@ mod tests {
 
         let execution_outcome2 = ExecutionOutcome::new(
             BundleState::new(
-                vec![(
-                    Address::repeat_byte(3),
-                    None,
-                    Some(AccountInfo::default()),
-                    HashMap::default(),
-                )],
-                vec![vec![(Address::repeat_byte(3), None, vec![])]],
+                vec![(Address::repeat_byte(3), None, Some(AccountInfo::default()))],
+                Vec::<(Address, Vec<_>)>::new(),
+                vec![(vec![(Address::repeat_byte(3), None)], Vec::<(Address, Vec<_>)>::new())],
                 vec![],
             ),
             vec![vec![]],

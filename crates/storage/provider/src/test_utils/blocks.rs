@@ -172,9 +172,12 @@ fn bundle_state_root(execution_outcome: &ExecutionOutcome) -> B256 {
                 (
                     address,
                     Account::from(info).into_trie_account(storage_root_unhashed(
-                        account
+                        execution_outcome
+                            .bundle
                             .storage
-                            .iter()
+                            .get(&address)
+                            .into_iter()
+                            .flatten()
                             .filter(|(_, value)| !value.present_value.is_zero())
                             .map(|(slot, value)| ((*slot).into(), value.present_value)),
                     )),

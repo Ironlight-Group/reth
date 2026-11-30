@@ -248,7 +248,13 @@ where
             if !self.disallow.is_empty() {
                 // Check whether the submission interacted with any blacklisted account by
                 // scanning the cached reads and the accounts changed during execution.
-                for account in request_cache.accounts.keys().chain(state.state.keys()) {
+                for account in request_cache
+                    .accounts
+                    .keys()
+                    .chain(request_cache.storage.keys())
+                    .chain(state.state.keys())
+                    .chain(state.storage.keys())
+                {
                     if self.disallow.contains(account) {
                         return Err(ValidationApiError::Blacklist(*account))
                     }
@@ -1223,7 +1229,6 @@ mod tests {
             BundleAccount {
                 original_info: balance(1_000),
                 info: balance(999),
-                storage: Default::default(),
                 status: AccountStatus::Changed,
             },
         );

@@ -222,14 +222,18 @@ where
         // extract the state from the notification and put it into the cache
         let committed = new_state.committed();
         let new_execution_outcome = committed.execution_outcome();
+        // we want pre cache existing accounts and their storage
+        // this only includes changed accounts and storage but is better than nothing
         for (addr, acc) in new_execution_outcome.bundle_accounts_iter() {
             if let Some(info) = acc.info.clone() {
-                // we want pre cache existing accounts and their storage
-                // this only includes changed accounts and storage but is better than nothing
-                let storage =
-                    acc.storage.iter().map(|(key, slot)| (*key, slot.present_value)).collect();
-                cached.insert_account(addr, info, storage);
+                cached.insert_account(addr, info);
             }
+        }
+        for (account, words) in &new_execution_outcome.bundle.storage {
+            cached.insert_storage(
+                *account,
+                words.iter().map(|(word, slot)| (*word, slot.present_value)),
+            );
         }
 
         let tip = committed.tip();

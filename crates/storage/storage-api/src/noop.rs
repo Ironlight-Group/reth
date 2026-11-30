@@ -21,7 +21,7 @@ use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use alloy_consensus::transaction::TransactionMeta;
 use alloy_eips::{BlockHashOrNumber, BlockId, BlockNumberOrTag};
 use alloy_primitives::{
-    Address, BlockHash, BlockNumber, Bytes, StorageKey, StorageValue, TxHash, TxNumber, B256,
+    Address, BlockHash, BlockNumber, Bytes, StorageValue, TxHash, TxNumber, B256,
 };
 use core::{
     fmt::Debug,
@@ -39,7 +39,9 @@ use reth_db_api::mock::{DatabaseMock, TxMock};
 use reth_db_models::{AccountBeforeTx, StoredBlockBodyIndices};
 use reth_ethereum_primitives::EthPrimitives;
 use reth_execution_types::{ExecutionOutcome, RecoveredBlockAndExecutionOutput};
-use reth_primitives_traits::{Account, Bytecode, NodePrimitives, RecoveredBlock, SealedHeader};
+use reth_primitives_traits::{
+    Account, AccountKey, Bytecode, NodePrimitives, RecoveredBlock, SealedHeader, WordIndex,
+};
 #[cfg(feature = "db-api")]
 use reth_prune_types::PruneModes;
 use reth_prune_types::{PruneCheckpoint, PruneSegment};
@@ -445,8 +447,8 @@ impl<C: Send + Sync, N: NodePrimitives> HistoryReader for NoopProvider<C, N> {
 
     fn storage_history_info(
         &self,
-        _address: Address,
-        _storage_key: B256,
+        _address: AccountKey,
+        _storage_key: WordIndex,
         _block_number: BlockNumber,
         _lowest_available_block_number: Option<BlockNumber>,
     ) -> ProviderResult<HistoryInfo> {
@@ -468,8 +470,8 @@ impl<C: Send + Sync, N: NodePrimitives> StorageChangeSetReader for NoopProvider<
     fn get_storage_before_block(
         &self,
         _block_number: BlockNumber,
-        _address: Address,
-        _storage_key: B256,
+        _address: AccountKey,
+        _storage_key: WordIndex,
     ) -> ProviderResult<Option<reth_primitives_traits::StorageEntry>> {
         Ok(None)
     }
@@ -595,8 +597,8 @@ impl<C: Send + Sync, N: NodePrimitives> StateReader for NoopProvider<C, N> {
 impl<C: Send + Sync, N: NodePrimitives> StateProvider for NoopProvider<C, N> {
     fn storage(
         &self,
-        _account: Address,
-        _storage_key: StorageKey,
+        _account: AccountKey,
+        _storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         Ok(None)
     }

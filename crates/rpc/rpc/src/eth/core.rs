@@ -1929,9 +1929,9 @@ mod tests {
         )
         .compute_state_root_for_eth_simulate(true)
         .build();
-        // The first block leaves the overridden accounts untouched. The second replaces storage
-        // (including a slot introduced by the first override), then execution overwrites slot zero.
-        // The third executes against the same account again without overriding it.
+        // The first block leaves the overridden accounts untouched. The second overrides slot zero,
+        // then execution overwrites it. The third executes against the same account again without
+        // overriding it. No override replaces a whole storage, because storage carries no wipe.
         let code = alloy_primitives::bytes!("600960005500");
         let first = SimBlock {
             state_overrides: Some(StateOverride::from_iter([
@@ -1956,7 +1956,7 @@ mod tests {
             state_overrides: Some(StateOverride::from_iter([(
                 contract,
                 AccountOverride {
-                    state: Some(std::iter::once((slot(0), slot(5))).collect()),
+                    state_diff: Some(std::iter::once((slot(0), slot(5))).collect()),
                     ..Default::default()
                 },
             )])),
@@ -1994,9 +1994,9 @@ mod tests {
 
         // Genesis trie construction supplies an independent root for the expected full state.
         for (index, storage) in [
-            [(slot(0), slot(1)), (slot(1), slot(2)), (slot(2), slot(3))].into_iter().collect(),
-            std::iter::once((slot(0), slot(9))).collect(),
-            std::iter::once((slot(0), slot(9))).collect(),
+            [(slot(0), slot(1)), (slot(1), slot(2)), (slot(2), slot(3))],
+            [(slot(0), slot(9)), (slot(1), slot(2)), (slot(2), slot(3))],
+            [(slot(0), slot(9)), (slot(1), slot(2)), (slot(2), slot(3))],
         ]
         .into_iter()
         .enumerate()
@@ -2014,7 +2014,7 @@ mod tests {
                         .with_balance(U256::from(7))
                         .with_nonce(Some(2))
                         .with_code(Some(code.clone()))
-                        .with_storage(Some(storage)),
+                        .with_storage(Some(storage.into())),
                 ),
                 (added, GenesisAccount::default().with_balance(U256::from(4))),
             ]);

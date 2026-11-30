@@ -1,8 +1,8 @@
 //! Immutable snapshots produced by txpool-driven state prewarming.
 
-use alloy_primitives::{Address, StorageKey, StorageValue, B256, U256};
+use alloy_primitives::{Address, StorageValue, B256};
 use reth_evm::cached::CachedReads;
-use reth_primitives_traits::{Account, Bytecode};
+use reth_primitives_traits::{Account, AccountKey, Bytecode, WordIndex};
 use std::sync::Arc;
 
 /// A deep, immutable txpool-prewarm cache snapshot for one parent state.
@@ -28,12 +28,12 @@ impl TxPoolPrewarmCacheSnapshot {
 
     /// Returns a cached account, preserving cached non-existence.
     pub fn account(&self, address: &Address) -> Option<Option<Account>> {
-        self.reads.accounts.get(address).map(|account| account.info.as_ref().map(Account::from))
+        self.reads.accounts.get(address).map(|account| account.as_ref().map(Account::from))
     }
 
     /// Returns a cached storage value, preserving cached zero values.
-    pub fn storage(&self, address: Address, key: StorageKey) -> Option<StorageValue> {
-        self.reads.accounts.get(&address)?.storage.get(&U256::from_be_bytes(key.0)).copied()
+    pub fn storage(&self, account: AccountKey, word: WordIndex) -> Option<StorageValue> {
+        self.reads.storage.get(&account)?.get(&word).copied()
     }
 
     /// Returns cached bytecode.
@@ -47,19 +47,15 @@ impl TxPoolPrewarmCacheSnapshot {
 
     /// Returns `(accounts, storage slots, bytecodes)` in the snapshot.
     pub fn entry_counts(&self) -> (usize, usize, usize) {
-        (
-            self.reads.accounts.len(),
-            self.reads.accounts.values().map(|account| account.storage.len()).sum(),
-            self.reads.contracts.len(),
-        )
+        (self.reads.accounts.len(), self.reads.storage_len(), self.reads.contracts.len())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::map::U256Map;
-    use reth_evm::cached::{AccountInfo, Bytecode as EvmBytecode, CachedAccount};
+    use alloy_primitives::U256;
+    use reth_evm::cached::{AccountInfo, Bytecode as EvmBytecode};
 
     #[test]
     fn lookups_preserve_cache_semantics() {
@@ -69,11 +65,9 @@ mod tests {
         let empty_code_hash = B256::repeat_byte(0x0D);
 
         let mut reads = CachedReads::default();
-        let mut storage = U256Map::default();
-        storage.insert(U256::ONE, U256::from(7));
-        storage.insert(U256::from(2), U256::ZERO);
-        reads.insert_account(owner, AccountInfo { nonce: 3, ..Default::default() }, storage);
-        reads.accounts.insert(missing, CachedAccount { info: None, storage: Default::default() });
+        reads.insert_account(owner, AccountInfo { nonce: 3, ..Default::default() });
+        reads.insert_storage(owner, [(U256::ONE, U256::from(7)), (U256::from(2), U256::ZERO)]);
+        reads.accounts.insert(missing, None);
         reads.contracts.insert(code_hash, EvmBytecode::new_legacy([0xef, 0x01].into()));
         reads.contracts.insert(empty_code_hash, EvmBytecode::default());
 
@@ -83,7 +77,7 @@ mod tests {
         assert_eq!(snapshot.account(&missing), Some(None), "non-existence is a cacheable fact");
         assert_eq!(snapshot.account(&Address::repeat_byte(0x03)), None);
 
-        let slot = |n: u64| B256::from(U256::from(n));
+        let slot = |n: u64| U256::from(n);
         assert_eq!(snapshot.storage(owner, slot(1)), Some(U256::from(7)));
         assert_eq!(snapshot.storage(owner, slot(2)), Some(U256::ZERO), "zero values are hits");
         assert_eq!(snapshot.storage(owner, slot(9)), None);

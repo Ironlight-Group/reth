@@ -31,7 +31,9 @@ use reth_network_p2p::{
     snap::client::{SnapClient, SnapResponse},
 };
 use reth_network_peers::{PeerId, WithPeerId};
-use reth_primitives_traits::{Account, AlloyBlockHeader, Bytecode, SealedHeader, StorageEntry};
+use reth_primitives_traits::{
+    Account, AlloyBlockHeader, Bytecode, HashedStorageEntry, SealedHeader,
+};
 use reth_provider::{
     test_utils::{
         create_test_provider_factory, insert_headers, MockEthProvider, MockNodeTypesWithDB,
@@ -444,7 +446,7 @@ pub(crate) fn stored_slots(provider: &impl DBProvider, account: B256) -> Vec<(B2
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SnapStateSnapshot {
     accounts: Vec<(B256, Account)>,
-    storages: Vec<(B256, StorageEntry)>,
+    storages: Vec<(B256, HashedStorageEntry)>,
     bytecodes: Vec<(B256, Bytecode)>,
     metadata: Vec<(String, Vec<u8>)>,
 }

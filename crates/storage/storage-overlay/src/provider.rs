@@ -10,7 +10,7 @@ use reth_ethereum_primitives::EthPrimitives;
 use reth_metrics::Metrics;
 use reth_primitives_traits::{
     dashmap::{self, DashMap},
-    Account, NodePrimitives,
+    Account, AccountKey, NodePrimitives, WordIndex,
 };
 use reth_prune_types::PruneSegment;
 use reth_storage_api::{
@@ -21,9 +21,7 @@ use reth_storage_api::{
     StorageSettingsCache,
 };
 use reth_trie::{
-    hashed_cursor::{
-        zero_destroyed_account_storage, HashedCursorFactory, HashedPostStateCursorFactory,
-    },
+    hashed_cursor::{HashedCursorFactory, HashedPostStateCursorFactory},
     proof::{Proof, StorageProof as TrieStorageProof},
     proof_v2::ProofCursorMetrics,
     trie_cursor::{
@@ -857,26 +855,10 @@ where
         &self,
         bundle_state: &reth_trie_common::bundle_state::BundleState,
     ) -> ProviderResult<HashedPostState> {
-        let mut hashed_state =
-            HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle_state.state());
-        if !bundle_state
-            .state()
-            .values()
-            .any(|account| account.was_destroyed() && account.original_info.is_some())
-        {
-            return Ok(hashed_state)
-        }
-
-        let overlay_state = self.build_overlay(TrieInputSorted::default(), false)?.state;
-        zero_destroyed_account_storage(
-            &HashedPostStateCursorFactory::new(
-                DatabaseHashedCursorFactory::new(self.provider().tx()),
-                overlay_state.as_ref(),
-            ),
+        Ok(HashedPostState::from_bundle_state::<KeccakKeyHasher>(
             bundle_state.state(),
-            &mut hashed_state,
-        )?;
-        Ok(hashed_state)
+            &bundle_state.storage,
+        ))
     }
 }
 
@@ -894,11 +876,11 @@ where
 {
     fn storage(
         &self,
-        address: Address,
-        storage_key: alloy_primitives::StorageKey,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<alloy_primitives::StorageValue>> {
         let (overlay, historical_fallback) = self.execution_overlay()?;
-        if let Some(value) = overlay.storage_value(address, U256::from_be_bytes(storage_key.0)) {
+        if let Some(value) = overlay.storage_value(address, storage_key) {
             return Ok(Some(value));
         }
         if let Some(historical_fallback) = historical_fallback {
@@ -934,13 +916,13 @@ where
 {
     fn storage_from_db(
         &self,
-        address: Address,
-        storage_key: alloy_primitives::StorageKey,
+        address: AccountKey,
+        storage_key: WordIndex,
         zero_if_missing: bool,
     ) -> ProviderResult<Option<alloy_primitives::StorageValue>> {
         if self.provider().cached_storage_settings().use_hashed_state() {
             let hashed_address = alloy_primitives::keccak256(address);
-            let hashed_slot = alloy_primitives::keccak256(storage_key);
+            let hashed_slot = alloy_primitives::keccak256(B256::from(storage_key));
             let mut cursor = self.provider().tx().cursor_dup_read::<tables::HashedStorages>()?;
             let value = cursor
                 .seek_by_key_subkey(hashed_address, hashed_slot)?
@@ -1371,7 +1353,7 @@ mod tests {
         let address = Address::with_last_byte(1);
         let account_info = AccountInfo { nonce: 1, balance: U256::from(2), ..Default::default() };
         let block_hash = B256::with_last_byte(3);
-        let storage_key = B256::with_last_byte(4);
+        let storage_key = U256::from(4);
         let storage_value = U256::from(5);
         let code_hash = B256::with_last_byte(6);
         let bytecode = Bytecode::new_raw([0x60, 0x01].into());
@@ -1382,7 +1364,7 @@ mod tests {
             .storage_mut()
             .entry(address)
             .or_default()
-            .insert(U256::from_be_bytes(storage_key.0), storage_value);
+            .insert(storage_key, storage_value);
         execution_overlay.code_hashes_mut().insert(code_hash, bytecode.clone());
         let provider = OverlayStateProvider::<_, EthPrimitives>::new_with_execution(
             factory.provider().unwrap(),
@@ -1406,7 +1388,7 @@ mod tests {
     fn historical_execution_reads_use_history_indexes() {
         let (factory, blocks) = setup_frontiers(1, 3);
         let address = Address::with_last_byte(1);
-        let storage_key = B256::with_last_byte(2);
+        let storage_key = U256::from(2);
         let account = Account { balance: U256::from(10), ..Default::default() };
         let storage = U256::from(10);
         let provider_rw = factory.provider_rw().unwrap();
@@ -1474,7 +1456,7 @@ mod tests {
         let (factory, blocks) = setup_frontiers(2, 3);
         factory.set_storage_settings_cache(StorageSettings::v2());
         let address = Address::with_last_byte(1);
-        let storage_key = B256::with_last_byte(2);
+        let storage_key = U256::from(2);
         let account =
             Account { bytecode_hash: Some(B256::with_last_byte(3)), ..Default::default() };
         let storage = U256::from(10);
@@ -1501,8 +1483,8 @@ mod tests {
             .tx_ref()
             .put::<tables::HashedStorages>(
                 hashed_address,
-                reth_primitives_traits::StorageEntry {
-                    key: alloy_primitives::keccak256(storage_key),
+                reth_primitives_traits::HashedStorageEntry {
+                    key: alloy_primitives::keccak256(B256::from(storage_key)),
                     value: storage,
                 },
             )

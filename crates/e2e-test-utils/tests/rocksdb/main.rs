@@ -715,7 +715,7 @@ async fn test_rocksdb_storage_history_pruning() -> Result<()> {
     );
 
     // The storage slot we track: slot 0, encoded as B256
-    let storage_slot = B256::ZERO;
+    let storage_slot = U256::ZERO;
 
     // Mine TOTAL_BLOCKS - 1 more blocks (block 2..=TOTAL_BLOCKS), each calling the
     // contract to write a new value to slot 0. This creates a storage changeset entry

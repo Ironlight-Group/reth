@@ -325,7 +325,7 @@ impl DatabaseHashedPostState for HashedPostStateSorted {
                     storages
                         .entry(hashed_address)
                         .or_default()
-                        .push((keccak256(storage.key), storage.value));
+                        .push((keccak256(B256::from(storage.key)), storage.value));
                 }
             }
         }
@@ -423,7 +423,10 @@ mod tests {
             .build();
         assert_eq!(bundle_state.reverts.len(), 1);
 
-        let post_state = HashedPostState::from_bundle_state::<KeccakKeyHasher>(&bundle_state.state);
+        let post_state = HashedPostState::from_bundle_state::<KeccakKeyHasher>(
+            &bundle_state.state,
+            &bundle_state.storage,
+        );
         assert_eq!(post_state.accounts.len(), 2);
         assert_eq!(post_state.storages.len(), 2);
 
@@ -444,8 +447,8 @@ mod tests {
 
         let address1 = Address::with_last_byte(1);
         let address2 = Address::with_last_byte(2);
-        let slot1 = B256::with_last_byte(11);
-        let slot2 = B256::with_last_byte(22);
+        let slot1 = U256::from(11);
+        let slot2 = U256::from(22);
 
         // Account changesets: only first occurrence per address should be kept.
         provider
@@ -548,10 +551,10 @@ mod tests {
         let address1 = Address::with_last_byte(1);
         let address2 = Address::with_last_byte(2);
 
-        let plain_slot1 = B256::with_last_byte(11);
-        let plain_slot2 = B256::with_last_byte(22);
-        let hashed_slot1 = keccak256(plain_slot1);
-        let hashed_slot2 = keccak256(plain_slot2);
+        let plain_slot1 = U256::from(11);
+        let plain_slot2 = U256::from(22);
+        let hashed_slot1 = keccak256(B256::from(plain_slot1));
+        let hashed_slot2 = keccak256(B256::from(plain_slot2));
 
         {
             let sf = factory.static_file_provider();
@@ -638,8 +641,8 @@ mod tests {
         let found_slot2 = storage.storage_slots.iter().find(|(k, _)| *k == hashed_slot2).unwrap();
         assert_eq!(found_slot2.1, U256::from(200));
 
-        assert_ne!(hashed_slot1, plain_slot1);
-        assert_ne!(hashed_slot2, plain_slot2);
+        assert_ne!(hashed_slot1, B256::from(plain_slot1));
+        assert_ne!(hashed_slot2, B256::from(plain_slot2));
 
         assert!(storage.storage_slots.windows(2).all(|w| w[0].0 <= w[1].0));
     }
@@ -651,8 +654,8 @@ mod tests {
 
         let address1 = Address::with_last_byte(1);
         let address2 = Address::with_last_byte(2);
-        let plain_slot1 = B256::with_last_byte(11);
-        let plain_slot2 = B256::with_last_byte(22);
+        let plain_slot1 = U256::from(11);
+        let plain_slot2 = U256::from(22);
 
         provider
             .tx_ref()
@@ -723,11 +726,11 @@ mod tests {
 
         assert!(sorted.accounts.windows(2).all(|w| w[0].0 <= w[1].0));
 
-        let expected_hashed_slot1 = keccak256(plain_slot1);
-        let expected_hashed_slot2 = keccak256(plain_slot2);
+        let expected_hashed_slot1 = keccak256(B256::from(plain_slot1));
+        let expected_hashed_slot2 = keccak256(B256::from(plain_slot2));
 
-        assert_ne!(expected_hashed_slot1, plain_slot1);
-        assert_ne!(expected_hashed_slot2, plain_slot2);
+        assert_ne!(expected_hashed_slot1, B256::from(plain_slot1));
+        assert_ne!(expected_hashed_slot2, B256::from(plain_slot2));
 
         let storage1 = sorted.storages.get(&expected_hashed_addr1).expect("storage for address1");
         assert_eq!(storage1.storage_slots.len(), 2);

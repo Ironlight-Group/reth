@@ -98,8 +98,6 @@ pub trait StateWriter {
 
     /// Write state reverts to the database.
     ///
-    /// NOTE: Reverts will delete all wiped storage from plain state.
-    ///
     /// Use `config` to skip writing certain data types when they are written elsewhere.
     fn write_state_reverts(
         &self,

@@ -6,16 +6,17 @@ use crate::{
     HashingWriter, ProviderFactory, StaticFileProviderFactory, StaticFileSegment, StaticFileWriter,
     TrieWriter,
 };
-use alloy_primitives::B256;
+use alloy_primitives::{Address, B256, U256};
+use evm2::{bytecode::Bytecode, evm::AccountInfo};
 use reth_chainspec::{ChainSpec, ChainSpecBuilder, MAINNET};
 use reth_db::{mdbx::DatabaseArguments, test_utils::TempDatabase, DatabaseEnv};
 use reth_errors::ProviderResult;
 use reth_ethereum_engine_primitives::EthEngineTypes;
 use reth_node_types::{HeaderTy, NodeTypesWithDBAdapter};
-use reth_primitives_traits::{Account, SealedHeader, StorageEntry};
+use reth_primitives_traits::{Account, AccountKey, SealedHeader, StorageEntry, WordIndex};
 use reth_storage_api::StorageSettingsCache;
 use reth_storage_overlay::OverlayManager;
-use reth_trie::StateRoot;
+use reth_trie::{bundle_state::BundleState, StateRoot};
 use reth_trie_db::DatabaseStateRoot;
 use std::sync::Arc;
 
@@ -163,7 +164,9 @@ pub fn insert_genesis<N: ProviderNodeTypes<ChainSpec = ChainSpec>>(
         account.storage.map(|storage| {
             (
                 addr,
-                storage.into_iter().map(|(key, value)| StorageEntry { key, value: value.into() }),
+                storage
+                    .into_iter()
+                    .map(|(key, value)| StorageEntry { key: key.into(), value: value.into() }),
             )
         })
     });
@@ -194,4 +197,50 @@ pub fn insert_headers<N: ProviderNodeTypes>(
     }
     drop(writer);
     provider.commit().expect("failed to commit");
+}
+
+/// Builds a [`BundleState`] from rows that list each account together with its storage.
+///
+/// A `state` row is `(address, original, present, words)`, where a word is
+/// `(index, (original, present))`. Each block of `reverts` lists
+/// `(address, account revert, previous word values)`. An account without words adds no storage.
+pub fn bundle_state_from_accounts<S, R, RS>(
+    state: impl IntoIterator<Item = (Address, Option<AccountInfo>, Option<AccountInfo>, S)>,
+    reverts: impl IntoIterator<Item = R>,
+    contracts: impl IntoIterator<Item = (B256, Bytecode)>,
+) -> BundleState
+where
+    S: IntoIterator<Item = (WordIndex, (U256, U256))>,
+    R: IntoIterator<Item = (Address, Option<Option<AccountInfo>>, RS)>,
+    RS: IntoIterator<Item = (WordIndex, U256)>,
+{
+    let mut storage: Vec<(AccountKey, Vec<_>)> = Vec::new();
+    let state = state
+        .into_iter()
+        .map(|(address, original, present, words)| {
+            let words = words.into_iter().collect::<Vec<_>>();
+            if !words.is_empty() {
+                storage.push((address, words));
+            }
+            (address, original, present)
+        })
+        .collect::<Vec<_>>();
+    let reverts = reverts
+        .into_iter()
+        .map(|block| {
+            let mut storage: Vec<(AccountKey, Vec<_>)> = Vec::new();
+            let accounts = block
+                .into_iter()
+                .map(|(address, account, words)| {
+                    let words = words.into_iter().collect::<Vec<_>>();
+                    if !words.is_empty() {
+                        storage.push((address, words));
+                    }
+                    (address, account)
+                })
+                .collect::<Vec<_>>();
+            (accounts, storage)
+        })
+        .collect::<Vec<_>>();
+    BundleState::new(state, storage, reverts, contracts)
 }

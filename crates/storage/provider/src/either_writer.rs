@@ -14,7 +14,7 @@ use crate::{
     },
     StaticFileProviderFactory,
 };
-use alloy_primitives::{map::HashMap, Address, BlockNumber, TxHash, TxNumber, B256};
+use alloy_primitives::{map::HashMap, Address, BlockNumber, TxHash, TxNumber};
 use rayon::slice::ParallelSliceMut;
 use reth_db::{
     cursor::{DbCursorRO, DbDupCursorRW},
@@ -31,7 +31,7 @@ use reth_db_api::{
 };
 use reth_errors::ProviderError;
 use reth_node_types::NodePrimitives;
-use reth_primitives_traits::{ReceiptTy, StorageEntry};
+use reth_primitives_traits::{AccountKey, ReceiptTy, StorageEntry, WordIndex};
 use reth_static_file_types::StaticFileSegment;
 use reth_storage_api::{
     ChangeSetReader, DBProvider, DbTxProvider, NodePrimitivesProvider, StorageSettingsCache,
@@ -537,8 +537,8 @@ where
     /// Gets the last shard for an address and storage key (keyed with `u64::MAX`).
     pub fn get_last_storage_history_shard(
         &mut self,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<BlockNumberList>> {
         let key = StorageShardedKey::last(address, storage_key);
         match self {
@@ -851,8 +851,8 @@ where
     /// Lookup storage history and return [`HistoryInfo`].
     pub fn storage_history_info(
         &mut self,
-        address: Address,
-        storage_key: alloy_primitives::B256,
+        address: AccountKey,
+        storage_key: WordIndex,
         block_number: BlockNumber,
         lowest_available_block_number: Option<BlockNumber>,
         visible_tip: BlockNumber,
@@ -1147,7 +1147,7 @@ mod rocksdb_tests {
         test_utils::create_test_provider_factory,
         RocksDBProviderFactory,
     };
-    use alloy_primitives::{Address, B256};
+    use alloy_primitives::{Address, B256, U256};
     use reth_db_api::{
         models::{storage_sharded_key::StorageShardedKey, IntegerList, ShardedKey},
         tables,
@@ -1276,7 +1276,7 @@ mod rocksdb_tests {
         let (_temp_dir, provider) = create_rocksdb_provider();
 
         let address = Address::random();
-        let storage_key = B256::repeat_byte(1u8);
+        let storage_key = U256::from_be_bytes([1u8; 32]);
         let key = StorageShardedKey::new(address, storage_key, 1000);
         let value = IntegerList::new([1, 5, 10, 50]).unwrap();
 
@@ -1291,7 +1291,7 @@ mod rocksdb_tests {
         assert_eq!(result, Some(value));
 
         // Test missing key
-        let missing_key = StorageShardedKey::new(Address::random(), B256::ZERO, 0);
+        let missing_key = StorageShardedKey::new(Address::random(), U256::ZERO, 0);
         assert_eq!(tx.get::<tables::StoragesHistory>(missing_key).unwrap(), None);
     }
 
@@ -1343,7 +1343,7 @@ mod rocksdb_tests {
         let (_temp_dir, provider) = create_rocksdb_provider();
 
         let address = Address::random();
-        let storage_key = B256::repeat_byte(1u8);
+        let storage_key = U256::from_be_bytes([1u8; 32]);
         let key = StorageShardedKey::new(address, storage_key, 1000);
         let value = IntegerList::new([1, 5, 10]).unwrap();
 
@@ -1496,7 +1496,7 @@ mod rocksdb_tests {
     fn run_storage_history_scenario(
         scenario_name: &str,
         address: Address,
-        storage_key: B256,
+        storage_key: U256,
         shards: &[(BlockNumber, Vec<BlockNumber>)], // (shard_highest_block, blocks_in_shard)
         queries: &[HistoryQuery],
     ) {
@@ -1715,8 +1715,8 @@ mod rocksdb_tests {
     #[test]
     fn test_storage_history_info_both_backends() {
         let address = Address::repeat_byte(0x42);
-        let storage_key = B256::repeat_byte(0x01);
-        let other_storage_key = B256::repeat_byte(0x02);
+        let storage_key = U256::from_be_bytes([0x01; 32]);
+        let other_storage_key = U256::from_be_bytes([0x02; 32]);
 
         // Single shard with blocks [100, 200, 300]
         run_storage_history_scenario(

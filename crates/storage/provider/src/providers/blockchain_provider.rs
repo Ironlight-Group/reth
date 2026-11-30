@@ -24,7 +24,8 @@ use reth_db_api::models::{AccountBeforeTx, BlockNumberAddress, StoredBlockBodyIn
 use reth_execution_types::{ExecutionOutcome, RecoveredBlockAndExecutionOutput};
 use reth_node_types::{BlockTy, HeaderTy, NodeTypes, NodeTypesWithDB, ReceiptTy, TxTy};
 use reth_primitives_traits::{
-    Account, RecoveredBlock, SealedHeader, SealedOrRecoveredBlock, StorageEntry,
+    Account, AccountKey, RecoveredBlock, SealedHeader, SealedOrRecoveredBlock, StorageEntry,
+    WordIndex,
 };
 use reth_prune_types::{PruneCheckpoint, PruneSegment};
 use reth_stages_types::{StageCheckpoint, StageId};
@@ -1059,8 +1060,8 @@ impl<N: ProviderNodeTypes> StorageChangeSetReader for BlockchainProvider<N> {
     fn get_storage_before_block(
         &self,
         block_number: BlockNumber,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageEntry>> {
         self.consistent_provider()?.get_storage_before_block(block_number, address, storage_key)
     }
@@ -1160,8 +1161,8 @@ mod tests {
     use crate::{
         providers::BlockchainProvider,
         test_utils::{
-            create_test_provider_factory, create_test_provider_factory_with_chain_spec,
-            MockNodeTypesWithDB,
+            bundle_state_from_accounts, create_test_provider_factory,
+            create_test_provider_factory_with_chain_spec, MockNodeTypesWithDB,
         },
         BlockWriter, CanonChainTracker, ProviderFactory, SaveBlocksInput,
     };
@@ -1206,7 +1207,7 @@ mod tests {
         HashedPostState, HashedStorage, MultiProofTargetsV2, SortedTrieData,
     };
     use std::{
-        collections::{BTreeMap, HashMap},
+        collections::BTreeMap,
         ops::{Bound, Range, RangeBounds},
         sync::Arc,
     };
@@ -2386,10 +2387,10 @@ mod tests {
                 .map(|b| b.try_recover().expect("failed to seal block with senders"))
                 .collect(),
             &ExecutionOutcome {
-                bundle: BundleState::new(
-                    database_state.into_iter().map(|(address, (account, _))| {
-                        (address, None, Some(account.into()), Default::default())
-                    }),
+                bundle: bundle_state_from_accounts(
+                    database_state
+                        .into_iter()
+                        .map(|(address, (account, _))| (address, None, Some(account.into()), [])),
                     database_changesets.iter().map(|block_changesets| {
                         block_changesets.iter().map(|(address, account, _)| {
                             (*address, Some(Some(account.clone().into())), [])
@@ -2418,9 +2419,9 @@ mod tests {
                             senders,
                         )),
                         execution_output: Arc::new(BlockExecutionOutput {
-                            state: BundleState::new(
+                            state: bundle_state_from_accounts(
                                 in_memory_state.into_iter().map(|(address, (account, _))| {
-                                    (address, None, Some(account.into()), Default::default())
+                                    (address, None, Some(account.into()), [])
                                 }),
                                 [in_memory_changesets.iter().map(|(address, account, _)| {
                                     (*address, Some(Some(account.clone().into())), Vec::new())
@@ -3435,8 +3436,8 @@ mod tests {
         let hashed_address = keccak256(address);
         provider_rw.insert_account_for_hashing([(address, Some(account))])?;
         let slots = [
-            StorageEntry { key: B256::with_last_byte(1), value: U256::from(10) },
-            StorageEntry { key: B256::with_last_byte(2), value: U256::from(20) },
+            StorageEntry { key: U256::from(1), value: U256::from(10) },
+            StorageEntry { key: U256::from(2), value: U256::from(20) },
         ];
         provider_rw.insert_storage_for_hashing([(address, slots)])?;
         provider_rw.commit()?;
@@ -3452,7 +3453,7 @@ mod tests {
             .unwrap();
         assert_eq!(returned.end, RangeEnd::Exhausted);
         let mut expected: Vec<_> =
-            slots.iter().map(|entry| (keccak256(entry.key), entry.value)).collect();
+            slots.iter().map(|entry| (keccak256(B256::from(entry.key)), entry.value)).collect();
         expected.sort_by_key(|(hash, _)| *hash);
         assert_eq!(returned.items, expected);
 
@@ -3481,7 +3482,7 @@ mod tests {
         provider_rw.insert_account_for_hashing([(address, Some(account))])?;
         provider_rw.insert_storage_for_hashing([(
             address,
-            [StorageEntry { key: B256::with_last_byte(1), value: U256::from(10) }],
+            [StorageEntry { key: U256::from(1), value: U256::from(10) }],
         )])?;
         provider_rw.commit()?;
 
@@ -3618,13 +3619,8 @@ mod tests {
         provider_rw.append_blocks_with_state(
             vec![head_block],
             &ExecutionOutcome {
-                bundle: BundleState::new(
-                    [(
-                        address,
-                        Some(account_a.clone().into()),
-                        Some(account_b.into()),
-                        Default::default(),
-                    )],
+                bundle: bundle_state_from_accounts(
+                    [(address, Some(account_a.clone().into()), Some(account_b.into()), [])],
                     [[(address, Some(Some(account_a.clone().into())), [])]],
                     [],
                 ),
@@ -3707,18 +3703,18 @@ mod tests {
 
         let (address, account) = random_account(1);
         let hashed_address = keccak256(address);
-        let slot_key = B256::with_last_byte(1);
-        let slot = U256::from_be_bytes(slot_key.0);
+        let slot_key = U256::from(1);
+        let slot = slot_key;
         let value = U256::from(42);
 
         let mut hashed_state = HashedPostState::default();
         hashed_state.accounts.insert(hashed_address, Some(account.clone()));
-        hashed_state
-            .storages
-            .insert(hashed_address, HashedStorage::from_iter([(keccak256(slot_key), value)]));
+        hashed_state.storages.insert(
+            hashed_address,
+            HashedStorage::from_iter([(keccak256(B256::from(slot_key)), value)]),
+        );
 
-        let mut storage = HashMap::default();
-        storage.insert(slot, (U256::ZERO, value));
+        let storage = [(slot, (U256::ZERO, value))];
 
         let block = random_block(
             &mut rng,
@@ -3736,7 +3732,7 @@ mod tests {
                 gas_used: 0,
                 blob_gas_used: 0,
             },
-            state: BundleState::new(
+            state: bundle_state_from_accounts(
                 [(address, None, Some(account.clone().into()), storage)],
                 [[(address, Some(None), [])]],
                 [],
@@ -3834,8 +3830,8 @@ mod tests {
         provider_rw.append_blocks_with_state(
             vec![noise_block],
             &ExecutionOutcome {
-                bundle: BundleState::new(
-                    [(noise_address, None, Some(noise_account.into()), Default::default())],
+                bundle: bundle_state_from_accounts(
+                    [(noise_address, None, Some(noise_account.into()), [])],
                     [[(noise_address, Some(None), [])]],
                     [],
                 ),
@@ -3866,9 +3862,9 @@ mod tests {
         // State A: the account and its one storage slot as of the retained anchor.
         let (address, account_a) = random_account(1);
         let hashed_address = keccak256(address);
-        let slot_key = B256::with_last_byte(1);
-        let slot = U256::from_be_bytes(slot_key.0);
-        let hashed_slot = keccak256(slot_key);
+        let slot_key = U256::from(1);
+        let slot = slot_key;
+        let hashed_slot = keccak256(B256::from(slot_key));
         let value_a = U256::ONE;
 
         let factory = test_provider_factory_with_genesis()?;
@@ -3902,8 +3898,7 @@ mod tests {
         let account_b = Account { nonce: 2, balance: U256::from(2), ..account_a.clone() };
         let value_b = U256::from(2);
 
-        let mut storage = HashMap::default();
-        storage.insert(slot, (value_a, value_b));
+        let storage = [(slot, (value_a, value_b))];
 
         let mut state_b = HashedPostState::default();
         state_b.accounts.insert(hashed_address, Some(account_b.clone()));
@@ -3924,7 +3919,7 @@ mod tests {
         provider_rw.append_blocks_with_state(
             vec![later_block],
             &ExecutionOutcome {
-                bundle: BundleState::new(
+                bundle: bundle_state_from_accounts(
                     [(address, Some(account_a.clone().into()), Some(account_b.into()), storage)],
                     [[(address, Some(Some(account_a.clone().into())), [(slot, value_a)])]],
                     [],

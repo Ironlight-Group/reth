@@ -5,7 +5,8 @@ use crate::{
     table::{Decode, Encode},
     DatabaseError,
 };
-use alloy_primitives::{Address, BlockNumber, StorageKey};
+use alloy_primitives::{Address, BlockNumber};
+use reth_primitives_traits::{AccountKey, WordIndex};
 use serde::{Deserialize, Serialize};
 use std::ops::{Bound, Range, RangeBounds, RangeInclusive};
 
@@ -108,13 +109,13 @@ impl<R: RangeBounds<BlockNumber>> From<R> for BlockNumberAddressRange {
     }
 }
 
-/// [`Address`] concatenated with [`StorageKey`]. Used by `reth_etl` and history stages.
+/// [`AccountKey`] concatenated with [`WordIndex`]. Used by `reth_etl` and history stages.
 ///
 /// Since it's used as a key, it isn't compressed when encoding it.
 #[derive(
     Debug, Default, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, Ord, PartialOrd, Hash,
 )]
-pub struct AddressStorageKey(pub (Address, StorageKey));
+pub struct AddressStorageKey(pub (AccountKey, WordIndex));
 
 impl Encode for AddressStorageKey {
     type Encoded = [u8; 52];
@@ -126,15 +127,15 @@ impl Encode for AddressStorageKey {
         let mut buf = [0u8; 52];
 
         buf[..20].copy_from_slice(address.as_slice());
-        buf[20..].copy_from_slice(storage_key.as_slice());
+        buf[20..].copy_from_slice(&storage_key.encode());
         buf
     }
 }
 
 impl Decode for AddressStorageKey {
     fn decode(value: &[u8]) -> Result<Self, DatabaseError> {
-        let address = Address::from_slice(&value[..20]);
-        let storage_key = StorageKey::from_slice(&value[20..]);
+        let address = AccountKey::decode(&value[..20])?;
+        let storage_key = WordIndex::decode(&value[20..])?;
         Ok(Self((address, storage_key)))
     }
 }
@@ -174,13 +175,13 @@ mod tests {
 
     #[test]
     fn test_address_storage_key() {
-        let storage_key = StorageKey::random();
+        let storage_key = WordIndex::from_be_bytes(alloy_primitives::B256::random().0);
         let address = address!("0xba5e000000000000000000000000000000000000");
         let key = AddressStorageKey((address, storage_key));
 
         let mut bytes = [0u8; 52];
         bytes[..20].copy_from_slice(address.as_slice());
-        bytes[20..].copy_from_slice(storage_key.as_slice());
+        bytes[20..].copy_from_slice(&storage_key.to_be_bytes::<32>());
 
         let encoded = Encode::encode(key);
         assert_eq!(encoded, bytes);

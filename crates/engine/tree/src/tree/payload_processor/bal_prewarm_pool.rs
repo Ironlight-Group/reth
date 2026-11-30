@@ -1,6 +1,9 @@
 //! BAL read-set prewarming pool.
+//!
+//! The pool warms accounts only. Storage prewarming is off until it is ported to the
+//! `(AccountKey, WordIndex)` storage key.
 
-use alloy_primitives::{Address, StorageKey};
+use alloy_primitives::Address;
 use reth_execution_cache::{CachedStateProvider, ExecutionCache, TxPoolPrewarmCacheSnapshot};
 use reth_provider::{EvmStateProvider, EvmStateProviderBox, ProviderResult};
 use std::{
@@ -17,13 +20,6 @@ use tracing::trace;
 /// generic over the provider factory; each worker builds its own per block.
 pub type BuildProviderFn = dyn Fn() -> ProviderResult<EvmStateProviderBox> + Send + Sync;
 
-/// A single warm request: an account and a batch of its storage slots, or a batch of storage slots
-/// on their own.
-enum PrewarmTarget {
-    Account(Address, Box<[StorageKey]>),
-    Storage(Address, Box<[StorageKey]>),
-}
-
 /// A message in a worker's queue. The per-block lifecycle is explicit and ordered (the queue is
 /// FIFO): one `BeginBlock`, then the worker's share of `Warm`s, then one `EndBlock`.
 enum PrewarmMsg {
@@ -33,8 +29,8 @@ enum PrewarmMsg {
         caches: ExecutionCache,
         txpool_snapshot: Option<TxPoolPrewarmCacheSnapshot>,
     },
-    /// Warm one target into the held provider's cache. Ignored if no provider is held.
-    Warm(PrewarmTarget),
+    /// Warm one account into the held provider's cache. Ignored if no provider is held.
+    Warm(Address),
     /// Drop the held provider (and its read txn).
     EndBlock(Arc<SendOnDrop>),
 }
@@ -86,23 +82,10 @@ impl BalPrewarmPool {
         }
     }
 
-    /// Fire-and-forget: warm an account and its storage slots.
-    ///
-    /// The slots are dispatched in `WARM_BATCH_SIZE` chunks that are distributed independently,
-    /// so a single account with a large read-set does not serialize onto one worker;
-    /// [`end_block`](Self::end_block) waits for the slowest queue.
-    pub fn warm_account(&self, addr: Address, slots: impl IntoIterator<Item = StorageKey>) {
-        let mut slots = slots.into_iter();
-        let mut batch: Box<[StorageKey]> = slots.by_ref().take(WARM_BATCH_SIZE).collect();
-        self.send_warm(PrewarmTarget::Account(addr, batch));
-
-        loop {
-            batch = slots.by_ref().take(WARM_BATCH_SIZE).collect();
-            if batch.is_empty() {
-                break
-            }
-            self.send_warm(PrewarmTarget::Storage(addr, batch));
-        }
+    /// Fire-and-forget: warm an account.
+    pub fn warm_account(&self, addr: Address) {
+        let i = self.next.fetch_add(1, Ordering::Relaxed) % self.workers.len();
+        let _ = self.workers[i].send(PrewarmMsg::Warm(addr));
     }
 
     /// Ends the block: every worker drops its provider (and read txn) once it has drained the warm
@@ -119,11 +102,6 @@ impl BalPrewarmPool {
 
         drop(tx);
         rx.blocking_recv().expect("BAL prewarm pool dropped without signaling completion");
-    }
-
-    fn send_warm(&self, target: PrewarmTarget) {
-        let i = self.next.fetch_add(1, Ordering::Relaxed) % self.workers.len();
-        let _ = self.workers[i].send(PrewarmMsg::Warm(target));
     }
 }
 
@@ -149,13 +127,6 @@ impl BalPrewarmPool {
 /// This should explain why this particular value is picked.
 pub const DEFAULT_BAL_PREWARM_THREADS: usize = 128;
 
-/// Number of storage slots carried by one warm message.
-///
-/// Batching amortizes the send over many slots and hands the worker a run of slots that live
-/// close together in the storage table, while the cap keeps enough messages in flight to saturate
-/// the workers on blocks whose read-set is concentrated in a few accounts.
-const WARM_BATCH_SIZE: usize = 8;
-
 fn prewarm_loop(rx: crossbeam_channel::Receiver<PrewarmMsg>) {
     // The provider (and its MDBX read txn) held for the current block, between `BeginBlock` and
     // `EndBlock`. `None` while idle, so no read txn is pinned across the inter-block gap.
@@ -176,21 +147,9 @@ fn prewarm_loop(rx: crossbeam_channel::Receiver<PrewarmMsg>) {
                     }
                 };
             }
-            PrewarmMsg::Warm(target) => {
+            PrewarmMsg::Warm(addr) => {
                 let Some(provider) = provider.as_ref() else { continue };
-                match target {
-                    PrewarmTarget::Account(addr, slots) => {
-                        let _ = provider.basic_account(&addr);
-                        for &slot in &slots {
-                            let _ = provider.storage(addr, slot);
-                        }
-                    }
-                    PrewarmTarget::Storage(addr, slots) => {
-                        for &slot in &slots {
-                            let _ = provider.storage(addr, slot);
-                        }
-                    }
-                }
+                let _ = provider.basic_account(&addr);
             }
             PrewarmMsg::EndBlock(end_tx) => {
                 provider = None;

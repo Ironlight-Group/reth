@@ -408,7 +408,7 @@ mod tests {
         tables::StorageChangeSets,
         Database,
     };
-    use alloy_primitives::{Address, B256, U256};
+    use alloy_primitives::{Address, U256};
     use reth_db_api::{
         cursor::{DbCursorRO, DbDupCursorRW},
         models::{BlockNumberAddress, ClientVersion},
@@ -440,31 +440,31 @@ mod tests {
         let test_data = vec![
             (
                 BlockNumberAddress((100, addr1)),
-                StorageEntry { key: B256::with_last_byte(1), value: U256::from(100) },
+                StorageEntry { key: U256::from(1), value: U256::from(100) },
             ),
             (
                 BlockNumberAddress((100, addr1)),
-                StorageEntry { key: B256::with_last_byte(2), value: U256::from(200) },
+                StorageEntry { key: U256::from(2), value: U256::from(200) },
             ),
             (
                 BlockNumberAddress((100, addr1)),
-                StorageEntry { key: B256::with_last_byte(3), value: U256::from(300) },
+                StorageEntry { key: U256::from(3), value: U256::from(300) },
             ),
             (
                 BlockNumberAddress((101, addr1)),
-                StorageEntry { key: B256::with_last_byte(1), value: U256::from(400) },
+                StorageEntry { key: U256::from(1), value: U256::from(400) },
             ),
             (
                 BlockNumberAddress((101, addr2)),
-                StorageEntry { key: B256::with_last_byte(1), value: U256::from(500) },
+                StorageEntry { key: U256::from(1), value: U256::from(500) },
             ),
             (
                 BlockNumberAddress((101, addr2)),
-                StorageEntry { key: B256::with_last_byte(2), value: U256::from(600) },
+                StorageEntry { key: U256::from(2), value: U256::from(600) },
             ),
             (
                 BlockNumberAddress((102, addr3)),
-                StorageEntry { key: B256::with_last_byte(1), value: U256::from(700) },
+                StorageEntry { key: U256::from(1), value: U256::from(700) },
             ),
         ];
 

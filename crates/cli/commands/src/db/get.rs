@@ -19,7 +19,7 @@ use reth_db_api::{
 use reth_db_common::DbTool;
 use reth_node_api::{HeaderTy, ReceiptTy, TxTy};
 use reth_node_builder::NodeTypesWithDB;
-use reth_primitives_traits::ValueWithSubKey;
+use reth_primitives_traits::{ValueWithSubKey, WordIndex};
 use reth_provider::{
     providers::ProviderNodeTypes, ChangeSetReader, RocksDBProviderFactory,
     StaticFileProviderFactory,
@@ -431,11 +431,12 @@ fn get_rocksdb_storage_history(
 ) -> eyre::Result<()> {
     match parse_address(key) {
         Ok(address) => {
-            let storage_key = storage_key
+            let storage_key: WordIndex = storage_key
                 .map(|s| s.trim_matches('"').parse::<B256>())
                 .transpose()
                 .map_err(|e| eyre::eyre!("failed to parse storage key: {e}"))?
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into();
             let block_number = block.unwrap_or(u64::MAX);
             let seek_key = StorageShardedKey::new(address, storage_key, block_number);
 
@@ -691,7 +692,7 @@ pub(crate) fn maybe_json_value_parser(value: &str) -> Result<String, eyre::Error
 mod tests {
 
     use super::*;
-    use alloy_primitives::{address, b256, B256};
+    use alloy_primitives::{address, b256, U256};
     use clap::{Args, Parser};
     use reth_db_api::{
         models::{storage_sharded_key::StorageShardedKey, ShardedKey},
@@ -731,7 +732,7 @@ mod tests {
             table_key::<StoragesHistory>(r#"{ "address": "0x01957911244e546ce519fbac6f798958fafadb41", "sharded_key": { "key": "0x0000000000000000000000000000000000000000000000000000000000000003", "highest_block_number": 18446744073709551615 } }"#).unwrap(),
             StorageShardedKey::new(
                 address!("0x01957911244e546ce519fbac6f798958fafadb41"),
-                B256::with_last_byte(3),
+                U256::from(3),
                 18446744073709551615
             )
         );

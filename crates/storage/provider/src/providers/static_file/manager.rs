@@ -37,8 +37,8 @@ use reth_execution_types::RecoveredBlockAndExecutionOutput;
 use reth_nippy_jar::{NippyJar, NippyJarChecker};
 use reth_node_types::NodePrimitives;
 use reth_primitives_traits::{
-    dashmap::DashMap, AlloyBlockHeader as _, BlockBody as _, RecoveredBlock, SealedHeader,
-    SignedTransaction, StorageEntry,
+    dashmap::DashMap, AccountKey, AlloyBlockHeader as _, BlockBody as _, RecoveredBlock,
+    SealedHeader, SignedTransaction, StorageEntry, WordIndex,
 };
 use reth_prune_types::PruneSegment;
 use reth_stages_types::PipelineTarget;
@@ -591,12 +591,10 @@ impl<N: NodePrimitives> StaticFileProvider<N> {
                 .into_iter()
                 .flatten()
                 .flat_map(|revert| {
-                    revert.storage_revert.into_iter().map(move |(key, revert_to_slot)| {
-                        StorageBeforeTx {
-                            address: revert.address,
-                            key: key.into(),
-                            value: revert_to_slot.to_previous_value(),
-                        }
+                    revert.storage_revert.into_iter().map(move |(key, value)| StorageBeforeTx {
+                        address: revert.account,
+                        key,
+                        value,
                     })
                 })
                 .collect();
@@ -2609,8 +2607,8 @@ impl<N: NodePrimitives> StorageChangeSetReader for StaticFileProvider<N> {
     fn get_storage_before_block(
         &self,
         block_number: BlockNumber,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageEntry>> {
         let provider = match self.get_segment_provider_for_block(
             StaticFileSegment::StorageChangeSets,

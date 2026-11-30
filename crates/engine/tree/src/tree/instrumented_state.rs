@@ -1,9 +1,9 @@
 //! Implements a state provider that tracks latency metrics.
-use alloy_primitives::{Address, StorageKey, StorageValue, B256};
+use alloy_primitives::{Address, StorageValue, B256};
 use metrics::{Gauge, Histogram};
 use reth_errors::ProviderResult;
 use reth_metrics::Metrics;
-use reth_primitives_traits::{Account, Bytecode, FastInstant as Instant};
+use reth_primitives_traits::{Account, AccountKey, Bytecode, FastInstant as Instant, WordIndex};
 use reth_provider::EvmStateProvider;
 use std::{
     sync::{
@@ -161,8 +161,8 @@ impl<S: EvmStateProvider> EvmStateProvider for InstrumentedStateProvider<S> {
 
     fn storage(
         &self,
-        account: Address,
-        storage_key: StorageKey,
+        account: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         let start = Instant::now();
         let res = self.state_provider.storage(account, storage_key);

@@ -18,7 +18,8 @@ use reth_db_api::models::{AccountBeforeTx, BlockNumberAddress, StoredBlockBodyIn
 use reth_execution_types::RecoveredBlockAndExecutionOutput;
 use reth_node_types::{BlockTy, HeaderTy, ReceiptTy, TxTy};
 use reth_primitives_traits::{
-    BlockBody, RecoveredBlock, SealedHeader, SealedOrRecoveredBlock, StorageEntry,
+    AccountKey, BlockBody, RecoveredBlock, SealedHeader, SealedOrRecoveredBlock, StorageEntry,
+    WordIndex,
 };
 use reth_prune_types::{PruneCheckpoint, PruneSegment};
 use reth_stages_types::{StageCheckpoint, StageId};
@@ -1166,8 +1167,8 @@ impl<N: ProviderNodeTypes> StorageChangeSetReader for ConsistentProvider<N> {
                 .flat_map(|revert: PlainStorageRevert| {
                     revert.storage_revert.into_iter().map(move |(key, value)| {
                         (
-                            BlockNumberAddress((block_number, revert.address)),
-                            StorageEntry { key: key.into(), value: value.to_previous_value() },
+                            BlockNumberAddress((block_number, revert.account)),
+                            StorageEntry { key, value },
                         )
                     })
                 })
@@ -1200,8 +1201,8 @@ impl<N: ProviderNodeTypes> StorageChangeSetReader for ConsistentProvider<N> {
     fn get_storage_before_block(
         &self,
         block_number: BlockNumber,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageEntry>> {
         if let Some(state) =
             self.head_block.as_ref().and_then(|b| b.block_on_chain(block_number.into()))
@@ -1216,15 +1217,11 @@ impl<N: ProviderNodeTypes> StorageChangeSetReader for ConsistentProvider<N> {
                 .into_iter()
                 .flatten()
                 .find_map(|revert: PlainStorageRevert| {
-                    if revert.address != address {
+                    if revert.account != address {
                         return None
                     }
                     revert.storage_revert.into_iter().find_map(|(key, value)| {
-                        let plain_key = B256::from(key);
-                        (plain_key == storage_key).then(|| StorageEntry {
-                            key: plain_key,
-                            value: value.to_previous_value(),
-                        })
+                        (key == storage_key).then_some(StorageEntry { key, value })
                     })
                 });
             Ok(changeset)
@@ -1270,8 +1267,8 @@ impl<N: ProviderNodeTypes> StorageChangeSetReader for ConsistentProvider<N> {
                     .flat_map(|revert: PlainStorageRevert| {
                         revert.storage_revert.into_iter().map(move |(key, value)| {
                             (
-                                BlockNumberAddress((state.number(), revert.address)),
-                                StorageEntry { key: key.into(), value: value.to_previous_value() },
+                                BlockNumberAddress((state.number(), revert.account)),
+                                StorageEntry { key, value },
                             )
                         })
                     });
@@ -1458,7 +1455,8 @@ impl<N: ProviderNodeTypes> ChangeSetReader for ConsistentProvider<N> {
 mod tests {
     use crate::{
         providers::blockchain_provider::BlockchainProvider,
-        test_utils::create_test_provider_factory, BlockWriter,
+        test_utils::{bundle_state_from_accounts, create_test_provider_factory},
+        BlockWriter,
     };
     use alloy_eips::BlockHashOrNumber;
     use alloy_primitives::{B256, U256};
@@ -1480,9 +1478,8 @@ mod tests {
     use reth_testing_utils::generators::{
         self, random_block_range, random_changeset_range, random_eoa_accounts, BlockRangeParams,
     };
-    use reth_trie::bundle_state::BundleState;
+
     use std::{
-        collections::HashMap,
         ops::{Bound, Range, RangeBounds},
         sync::Arc,
     };
@@ -1786,10 +1783,10 @@ mod tests {
                 .map(|b| b.try_recover().expect("failed to seal block with senders"))
                 .collect(),
             &ExecutionOutcome {
-                bundle: BundleState::new(
-                    database_state.into_iter().map(|(address, (account, _))| {
-                        (address, None, Some(account.into()), Default::default())
-                    }),
+                bundle: bundle_state_from_accounts(
+                    database_state
+                        .into_iter()
+                        .map(|(address, (account, _))| (address, None, Some(account.into()), [])),
                     database_changesets.iter().map(|block_changesets| {
                         block_changesets.iter().map(|(address, account, _)| {
                             (*address, Some(Some(account.clone().into())), [])
@@ -1818,9 +1815,9 @@ mod tests {
                             senders,
                         )),
                         execution_output: Arc::new(BlockExecutionOutput {
-                            state: BundleState::new(
+                            state: bundle_state_from_accounts(
                                 in_memory_state.into_iter().map(|(address, (account, _))| {
-                                    (address, None, Some(account.into()), Default::default())
+                                    (address, None, Some(account.into()), [])
                                 }),
                                 [in_memory_changesets.iter().map(|(address, account, _)| {
                                     (*address, Some(Some(account.clone().into())), Vec::new())
@@ -1874,7 +1871,6 @@ mod tests {
             ..Default::default()
         };
         let slot = U256::from(0x42);
-        let slot_b256 = B256::from(slot);
 
         let mut rng = generators::rng();
         let factory = create_test_provider_factory();
@@ -1893,12 +1889,13 @@ mod tests {
                 .map(|b| b.try_recover().expect("failed to seal block with senders"))
                 .collect(),
             &ExecutionOutcome {
-                bundle: BundleState::new(
-                    [(address, None, Some(account.clone().into()), {
-                        let mut s = HashMap::default();
-                        s.insert(slot, (U256::ZERO, U256::from(100)));
-                        s
-                    })],
+                bundle: bundle_state_from_accounts(
+                    [(
+                        address,
+                        None,
+                        Some(account.clone().into()),
+                        [(slot, (U256::ZERO, U256::from(100)))],
+                    )],
                     [
                         Vec::new(),
                         vec![(
@@ -1917,7 +1914,7 @@ mod tests {
 
         provider_rw.tx_ref().put::<tables::PlainStorageState>(
             address,
-            StorageEntry { key: slot_b256, value: U256::from(100) },
+            StorageEntry { key: slot, value: U256::from(100) },
         )?;
         provider_rw.tx_ref().put::<tables::PlainAccountState>(address, account)?;
 
@@ -1926,9 +1923,8 @@ mod tests {
         let provider = BlockchainProvider::new(factory)?;
         let outcome = provider.get_state(1)?.expect("should return execution outcome");
 
-        let state = &outcome.bundle.state;
-        let account_state = state.get(&address).expect("should have account in bundle state");
-        let storage = &account_state.storage;
+        assert!(outcome.bundle.state.contains_key(&address), "should have account in bundle state");
+        let storage = &outcome.bundle.storage[&address];
 
         let storage_slot = storage.get(&slot).expect("should have the slot in storage");
 
@@ -1964,12 +1960,13 @@ mod tests {
                 .map(|b| b.try_recover().expect("failed to seal block with senders"))
                 .collect(),
             &ExecutionOutcome {
-                bundle: BundleState::new(
-                    [(address, None, Some(account.clone().into()), {
-                        let mut s = HashMap::default();
-                        s.insert(slot, (U256::ZERO, U256::from(100)));
-                        s
-                    })],
+                bundle: bundle_state_from_accounts(
+                    [(
+                        address,
+                        None,
+                        Some(account.clone().into()),
+                        [(slot, (U256::ZERO, U256::from(100)))],
+                    )],
                     [[(address, Some(Some(account.clone().into())), vec![(slot, U256::ZERO)])]],
                     [],
                 ),
@@ -1991,12 +1988,13 @@ mod tests {
                     senders,
                 )),
                 execution_output: Arc::new(BlockExecutionOutput {
-                    state: BundleState::new(
-                        [(address, None, Some(account.clone().into()), {
-                            let mut s = HashMap::default();
-                            s.insert(slot, (U256::from(100), U256::from(200)));
-                            s
-                        })],
+                    state: bundle_state_from_accounts(
+                        [(
+                            address,
+                            None,
+                            Some(account.clone().into()),
+                            [(slot, (U256::from(100), U256::from(200)))],
+                        )],
                         [[(address, Some(Some(account.into())), vec![(slot, U256::from(100))])]],
                         [],
                     ),
@@ -2017,16 +2015,14 @@ mod tests {
         let db_changeset = consistent_provider.storage_changeset(0)?;
         let mem_changeset = consistent_provider.storage_changeset(1)?;
 
-        let slot_b256 = B256::from(slot);
-
         assert_eq!(db_changeset.len(), 1);
         assert_eq!(mem_changeset.len(), 1);
 
         let db_key = db_changeset[0].1.key;
         let mem_key = mem_changeset[0].1.key;
 
-        assert_eq!(db_key, slot_b256, "DB changeset should use plain (unhashed) key");
-        assert_eq!(mem_key, slot_b256, "In-memory changeset should use plain (unhashed) key");
+        assert_eq!(db_key, slot, "DB changeset should use plain (unhashed) key");
+        assert_eq!(mem_key, slot, "In-memory changeset should use plain (unhashed) key");
         assert_eq!(
             db_key, mem_key,
             "DB and in-memory changesets should return the same key format (plain) for the same logical slot"
@@ -2058,12 +2054,13 @@ mod tests {
                 .map(|b| b.try_recover().expect("failed to seal block with senders"))
                 .collect(),
             &ExecutionOutcome {
-                bundle: BundleState::new(
-                    [(address, None, Some(account.clone().into()), {
-                        let mut s = HashMap::default();
-                        s.insert(slot, (U256::ZERO, U256::from(100)));
-                        s
-                    })],
+                bundle: bundle_state_from_accounts(
+                    [(
+                        address,
+                        None,
+                        Some(account.clone().into()),
+                        [(slot, (U256::ZERO, U256::from(100)))],
+                    )],
                     vec![
                         vec![(
                             address,
@@ -2092,12 +2089,13 @@ mod tests {
                     senders,
                 )),
                 execution_output: Arc::new(BlockExecutionOutput {
-                    state: BundleState::new(
-                        [(address, None, Some(account.clone().into()), {
-                            let mut s = HashMap::default();
-                            s.insert(slot, (U256::from(100), U256::from(200)));
-                            s
-                        })],
+                    state: bundle_state_from_accounts(
+                        [(
+                            address,
+                            None,
+                            Some(account.clone().into()),
+                            [(slot, (U256::from(100), U256::from(200)))],
+                        )],
                         [[(address, Some(Some(account.into())), vec![(slot, U256::from(100))])]],
                         [],
                     ),
@@ -2118,18 +2116,13 @@ mod tests {
         let all_changesets = consistent_provider.storage_changesets_range(0..=2)?;
 
         assert_eq!(all_changesets.len(), 2, "should have one changeset entry per block");
-
-        let slot_b256 = B256::from(slot);
-        let keys: Vec<B256> = all_changesets.iter().map(|(_, entry)| entry.key).collect();
+        let keys: Vec<U256> = all_changesets.iter().map(|(_, entry)| entry.key).collect();
 
         assert_eq!(
             keys[0], keys[1],
             "same logical slot should produce identical keys whether from DB or memory"
         );
-        assert_eq!(
-            keys[0], slot_b256,
-            "keys should be plain/unhashed when use_hashed_state is false"
-        );
+        assert_eq!(keys[0], slot, "keys should be plain/unhashed when use_hashed_state is false");
 
         Ok(())
     }

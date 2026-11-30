@@ -206,7 +206,7 @@ mod tests {
         transaction::DbTx,
         BlockNumberList,
     };
-    use reth_primitives_traits::StorageEntry;
+    use reth_primitives_traits::{AccountKey, StorageEntry, WordIndex};
     use reth_provider::{providers::StaticFileWriter, DatabaseProviderFactory};
     use reth_testing_utils::generators::{
         self, random_block_range, random_changeset_range, random_contract_account_range,
@@ -215,12 +215,12 @@ mod tests {
     use std::collections::BTreeMap;
 
     const ADDRESS: Address = Address::with_last_byte(1);
-    const STORAGE_KEY: B256 = B256::with_last_byte(1);
+    const STORAGE_KEY: U256 = U256::from_limbs([1, 0, 0, 0]);
 
     const LAST_BLOCK_IN_FULL_SHARD: BlockNumber = NUM_OF_INDICES_IN_SHARD as BlockNumber;
     const MAX_BLOCK: BlockNumber = NUM_OF_INDICES_IN_SHARD as BlockNumber + 2;
 
-    const fn storage(key: B256) -> StorageEntry {
+    const fn storage(key: U256) -> StorageEntry {
         // Value is not used in indexing stage.
         StorageEntry { key, value: U256::ZERO }
     }
@@ -700,7 +700,7 @@ mod tests {
                     .walk_range(BlockNumberAddress::range(start_block..=end_block))?
                     .try_fold(
                         BTreeMap::new(),
-                        |mut storages: BTreeMap<(Address, B256), Vec<u64>>,
+                        |mut storages: BTreeMap<(AccountKey, WordIndex), Vec<u64>>,
                          entry|
                          -> Result<_, TestRunnerError> {
                             let (index, storage) = entry?;

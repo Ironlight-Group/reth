@@ -133,7 +133,10 @@ where
         for (addr, account) in alloc {
             if let Some(storage) = &account.storage {
                 for key in storage.keys() {
-                    writer.upsert_storage_history(StorageShardedKey::last(*addr, *key), &list)?;
+                    writer.upsert_storage_history(
+                        StorageShardedKey::last(*addr, (*key).into()),
+                        &list,
+                    )?;
                 }
             }
         }

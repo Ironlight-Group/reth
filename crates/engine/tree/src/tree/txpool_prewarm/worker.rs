@@ -341,11 +341,7 @@ struct ChannelDisconnected;
 
 /// Returns `(accounts, storage slots, bytecodes)` cached in `reads`.
 fn entry_counts(reads: &CachedReads) -> (usize, usize, usize) {
-    (
-        reads.accounts.len(),
-        reads.accounts.values().map(|account| account.storage.len()).sum(),
-        reads.contracts.len(),
-    )
+    (reads.accounts.len(), reads.storage_len(), reads.contracts.len())
 }
 
 #[cfg(test)]

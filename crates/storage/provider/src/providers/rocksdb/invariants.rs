@@ -310,7 +310,7 @@ impl RocksDBProvider {
                 if let Some(storage) = &account.storage {
                     for key in storage.keys() {
                         self.put::<tables::StoragesHistory>(
-                            StorageShardedKey::last(*addr, *key),
+                            StorageShardedKey::last(*addr, (*key).into()),
                             &list,
                         )?;
                     }
@@ -904,8 +904,12 @@ mod tests {
 
         // Insert ONLY sentinel entries (highest_block_number = u64::MAX)
         // This simulates a scenario where history tracking started but no shards were completed
-        let key_sentinel_1 = StorageShardedKey::new(Address::ZERO, B256::ZERO, u64::MAX);
-        let key_sentinel_2 = StorageShardedKey::new(Address::random(), B256::random(), u64::MAX);
+        let key_sentinel_1 = StorageShardedKey::new(Address::ZERO, U256::ZERO, u64::MAX);
+        let key_sentinel_2 = StorageShardedKey::new(
+            Address::random(),
+            U256::from_be_bytes(B256::random().0),
+            u64::MAX,
+        );
         let block_list = BlockNumberList::new_pre_sorted([10, 20, 30]);
         rocksdb.put::<tables::StoragesHistory>(key_sentinel_1, &block_list).unwrap();
         rocksdb.put::<tables::StoragesHistory>(key_sentinel_2, &block_list).unwrap();
@@ -1255,10 +1259,10 @@ mod tests {
 
         // Helper to generate slot from block number (reuses stack arrays)
         #[inline]
-        fn make_slot(block_num: u64) -> B256 {
+        fn make_slot(block_num: u64) -> U256 {
             let mut slot_bytes = [0u8; 32];
             slot_bytes[0..8].copy_from_slice(&block_num.to_le_bytes());
-            B256::from(slot_bytes)
+            U256::from_be_bytes(slot_bytes)
         }
 
         // Write storage changesets to static files for 15k blocks.
@@ -1360,9 +1364,9 @@ mod tests {
         factory.set_storage_settings_cache(StorageSettings::v2());
 
         let checkpoint_addr = Address::repeat_byte(0xAA);
-        let checkpoint_slot = B256::repeat_byte(0xBB);
+        let checkpoint_slot = U256::from_be_bytes([0xBB; 32]);
         let stale_addr = Address::repeat_byte(0xCC);
-        let stale_slot = B256::repeat_byte(0xDD);
+        let stale_slot = U256::from_be_bytes([0xDD; 32]);
 
         // Write storage changesets to static files
         {
@@ -1386,7 +1390,7 @@ mod tests {
                 } else {
                     vec![StorageBeforeTx {
                         address: Address::ZERO,
-                        key: B256::ZERO,
+                        key: U256::ZERO,
                         value: U256::ZERO,
                     }]
                 };
@@ -1629,8 +1633,9 @@ mod tests {
         let rocksdb = RocksDBBuilder::new(temp_dir.path()).with_default_tables().build().unwrap();
 
         // Insert StoragesHistory entries into RocksDB
-        let key1 = StorageShardedKey::new(Address::ZERO, B256::ZERO, 50);
-        let key2 = StorageShardedKey::new(Address::random(), B256::random(), 80);
+        let key1 = StorageShardedKey::new(Address::ZERO, U256::ZERO, 50);
+        let key2 =
+            StorageShardedKey::new(Address::random(), U256::from_be_bytes(B256::random().0), 80);
         let block_list1 = BlockNumberList::new_pre_sorted([10, 20, 30, 50]);
         let block_list2 = BlockNumberList::new_pre_sorted([40, 60, 80]);
         rocksdb.put::<tables::StoragesHistory>(key1, &block_list1).unwrap();
@@ -1653,7 +1658,7 @@ mod tests {
             for block_num in 0..=100u64 {
                 let changeset = vec![StorageBeforeTx {
                     address: Address::ZERO,
-                    key: B256::with_last_byte(block_num as u8),
+                    key: U256::from(block_num as u8),
                     value: U256::from(block_num),
                 }];
                 writer.append_storage_changeset(changeset, block_num).unwrap();

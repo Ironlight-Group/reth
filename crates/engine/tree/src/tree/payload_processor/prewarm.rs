@@ -610,8 +610,8 @@ where
             // - dispatch_bal_batch_io is false
             // - execution cache is not disabled
             //
-            // we launch prewarming of the BAL accounts and declared storages (both storage_reads
-            // and storage_changes). Bytecode is loaded on demand during execution.
+            // we launch prewarming of the BAL accounts. Storage and bytecode are loaded on demand
+            // during execution.
             //
             // This runs side-by-side with the parallel transaction execution reducing the time it
             // spends blocking on the data.
@@ -626,7 +626,7 @@ where
             pool.begin_block(build, caches, ctx.env.txpool_snapshot.clone());
             let dispatch_start = Instant::now();
             for account in prefetch_bal.as_bal() {
-                pool.warm_account(account.address, account.storage_slots().map(Into::into));
+                pool.warm_account(account.address);
             }
             ctx.metrics.bal_slot_iteration_duration.record(dispatch_start.elapsed());
             pool.end_block();
@@ -1279,7 +1279,7 @@ mod tests {
         let execution_cache = PayloadExecutionCache::default();
         let saved = SavedCache::new(B256::repeat_byte(1), crate::tree::ExecutionCache::new(1_000));
         let address = Address::with_last_byte(1);
-        saved.cache().insert_storage(address, B256::ZERO, Some(U256::from(7)));
+        saved.cache().insert_storage(address, U256::ZERO, Some(U256::from(7)));
         execution_cache.update_with_guard(|slot| *slot = Some(saved.clone()));
         // Keep the drop worker occupied: a queued SavedCache would delay cache reuse.
         let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -1302,7 +1302,7 @@ mod tests {
         assert!(observed.load(Ordering::Relaxed), "save duration was not recorded");
         let saved = execution_cache.get_cache_for(B256::repeat_byte(2)).unwrap();
         assert_eq!(
-            saved.cache().get_or_try_insert_storage_with(address, B256::ZERO, || Err(())),
+            saved.cache().get_or_try_insert_storage_with(address, U256::ZERO, || Err(())),
             Ok(reth_execution_cache::CachedStatus::Cached(U256::from(7))),
             "handoff must preserve the warmed contents",
         );
@@ -1471,7 +1471,7 @@ mod tests {
             // Modified accounts without current info are rejected by insert_state.
             state.state.insert(
                 Address::with_last_byte(1),
-                BundleAccount::new(None, None, Default::default(), AccountStatus::Changed),
+                BundleAccount::new(None, None, AccountStatus::Changed),
             );
         }
         save_test_cache(&runtime, &execution_cache, cache_to_save, state, valid, Gauge::noop());

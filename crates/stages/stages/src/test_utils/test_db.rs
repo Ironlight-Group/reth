@@ -18,7 +18,9 @@ use reth_db_api::{
     DatabaseError as DbError,
 };
 use reth_ethereum_primitives::{Block, EthPrimitives, Receipt};
-use reth_primitives_traits::{Account, SealedBlock, SealedHeader, StorageEntry};
+use reth_primitives_traits::{
+    Account, AccountKey, HashedStorageEntry, SealedBlock, SealedHeader, StorageEntry, WordIndex,
+};
 use reth_provider::{
     providers::{
         RocksDBProvider, StaticFileProvider, StaticFileProviderRWRefMut, StaticFileWriter,
@@ -423,7 +425,10 @@ impl TestStageDB {
 
                 // Insert into storage tables.
                 storage.into_iter().filter(|e| !e.value.is_zero()).try_for_each(|entry| {
-                    let hashed_entry = StorageEntry { key: keccak256(entry.key), ..entry };
+                    let hashed_entry = HashedStorageEntry {
+                        key: keccak256(B256::from(entry.key)),
+                        value: entry.value,
+                    };
 
                     let mut cursor = tx.cursor_dup_write::<tables::PlainStorageState>()?;
                     if cursor
@@ -530,7 +535,7 @@ impl TestStageDB {
         I: IntoIterator<Item = ChangeSet>,
     {
         let mut accounts = BTreeMap::<Address, Vec<u64>>::new();
-        let mut storages = BTreeMap::<(Address, B256), Vec<u64>>::new();
+        let mut storages = BTreeMap::<(AccountKey, WordIndex), Vec<u64>>::new();
 
         for (block, changeset) in changesets.into_iter().enumerate() {
             for (address, _, storage_entries) in changeset {

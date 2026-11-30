@@ -510,12 +510,14 @@ mod tests {
         };
         let outcome = ExecutionOutcome {
             bundle: BundleState::new(
-                transitions.iter().map(|(address, before, after)| {
-                    (*address, before.clone(), after.clone(), Default::default())
-                }),
-                [transitions
+                transitions
                     .iter()
-                    .map(|(address, before, _)| (*address, Some(before.clone()), []))],
+                    .map(|(address, before, after)| (*address, before.clone(), after.clone())),
+                Vec::<(Address, Vec<_>)>::new(),
+                [(
+                    transitions.iter().map(|(address, before, _)| (*address, Some(before.clone()))),
+                    Vec::<(Address, Vec<_>)>::new(),
+                )],
                 [],
             ),
             first_block: 1,
@@ -527,8 +529,11 @@ mod tests {
             .append_blocks_with_state(
                 vec![block.seal_slow().try_recover().unwrap()],
                 &outcome,
-                HashedPostState::from_bundle_state::<KeccakKeyHasher>(&outcome.bundle.state)
-                    .into_sorted(),
+                HashedPostState::from_bundle_state::<KeccakKeyHasher>(
+                    &outcome.bundle.state,
+                    &outcome.bundle.storage,
+                )
+                .into_sorted(),
             )
             .unwrap();
         provider_rw.commit().unwrap();

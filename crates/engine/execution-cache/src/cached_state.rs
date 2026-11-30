@@ -2,14 +2,13 @@
 use crate::TxPoolPrewarmCacheSnapshot;
 use alloy_primitives::{
     map::{DefaultHashBuilder, FbBuildHasher},
-    Address, StorageKey, StorageValue, B256,
+    Address, StorageValue, B256,
 };
 use fixed_cache::{AnyRef, CacheConfig, Stats, StatsHandler};
 use metrics::{Counter, Gauge, Histogram};
-use parking_lot::Once;
 use reth_errors::ProviderResult;
 use reth_metrics::Metrics;
-use reth_primitives_traits::{Account, Bytecode};
+use reth_primitives_traits::{Account, AccountKey, Bytecode, WordIndex};
 use reth_storage_api::EvmStateProvider;
 use reth_trie_common::bundle_state::BundleState;
 use std::{
@@ -21,7 +20,7 @@ use std::{
     },
     time::Duration,
 };
-use tracing::{debug_span, instrument, trace, warn};
+use tracing::{debug_span, instrument, trace};
 
 /// Alignment in bytes for entries in the fixed-cache.
 ///
@@ -64,7 +63,7 @@ const CODE_CACHE_ENTRY_SIZE: usize =
 
 /// Size in bytes of a single storage cache entry.
 const STORAGE_CACHE_ENTRY_SIZE: usize =
-    fixed_cache_entry_size::<(Address, StorageKey), StorageValue>();
+    fixed_cache_entry_size::<(AccountKey, WordIndex), StorageValue>();
 
 /// Size in bytes of a single account cache entry.
 const ACCOUNT_CACHE_ENTRY_SIZE: usize = fixed_cache_entry_size::<Address, Option<Account>>();
@@ -876,8 +875,8 @@ impl<S: EvmStateProvider> EvmStateProvider for CachedStateProvider<S> {
 
     fn storage(
         &self,
-        account: Address,
-        storage_key: StorageKey,
+        account: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         if let Some(snapshot) = &self.txpool_snapshot {
             if let Some(value) = snapshot.storage(account, storage_key) {
@@ -964,8 +963,8 @@ struct ExecutionCacheInner {
     /// Cache for contract bytecode, keyed by code hash.
     code_cache: FixedCache<B256, Option<Bytecode>, FbBuildHasher<32>>,
 
-    /// Flat storage cache: maps `(Address, StorageKey)` to storage value.
-    storage_cache: FixedCache<(Address, StorageKey), StorageValue>,
+    /// Flat storage cache: maps `(AccountKey, WordIndex)` to storage value.
+    storage_cache: FixedCache<(AccountKey, WordIndex), StorageValue>,
 
     /// Cache for basic account information (nonce, balance, code hash).
     account_cache: FixedCache<Address, Option<Account>, FbBuildHasher<20>>,
@@ -978,9 +977,6 @@ struct ExecutionCacheInner {
 
     /// Stats handler for the account cache (shared with the cache via [`Stats`]).
     account_stats: Arc<CacheStatsHandler>,
-
-    /// One-time notification when SELFDESTRUCT is encountered
-    selfdestruct_encountered: Once,
 }
 
 impl ExecutionCache {
@@ -1028,7 +1024,6 @@ impl ExecutionCache {
             code_stats,
             storage_stats,
             account_stats,
-            selfdestruct_encountered: Once::new(),
         }))
     }
 
@@ -1060,7 +1055,7 @@ impl ExecutionCache {
     pub fn get_or_try_insert_storage_with<E>(
         &self,
         address: Address,
-        key: StorageKey,
+        key: WordIndex,
         f: impl FnOnce() -> Result<StorageValue, E>,
     ) -> Result<CachedStatus<StorageValue>, E> {
         let mut miss = false;
@@ -1096,7 +1091,7 @@ impl ExecutionCache {
     }
 
     /// Insert storage value into cache.
-    pub fn insert_storage(&self, address: Address, key: StorageKey, value: Option<StorageValue>) {
+    pub fn insert_storage(&self, address: AccountKey, key: WordIndex, value: Option<StorageValue>) {
         self.0.storage_cache.insert((address, key), value.unwrap_or_default());
     }
 
@@ -1145,7 +1140,7 @@ impl ExecutionCache {
             "accounts",
             accounts = state_updates.state.len(),
             storages =
-                state_updates.state.values().map(|account| account.storage.len()).sum::<usize>()
+                state_updates.storage.values().map(|words| words.len()).sum::<usize>()
         )
         .entered();
         for (addr, account) in &state_updates.state {
@@ -1155,34 +1150,11 @@ impl ExecutionCache {
                 continue
             }
 
-            // If the original account had code (was a contract), we must clear the entire cache
-            // because we can't efficiently invalidate all storage slots for a single address.
-            // This should only happen on pre-Dencun networks.
-            //
-            // If the original account had no code (was an EOA or a not yet deployed contract), a
-            // destroyed account can be removed from the cache. A re-created account still has
-            // post-block storage and info that must be written below.
-            if account.was_destroyed() {
-                let had_code =
-                    account.original_info.as_ref().is_some_and(|info| !info.is_empty_code_hash());
-                if had_code {
-                    self.0.selfdestruct_encountered.call_once(|| {
-                        warn!(
-                            target: "engine::caching",
-                            address = ?addr,
-                            info = ?account.info,
-                            original_info = ?account.original_info,
-                            "Encountered an inter-transaction SELFDESTRUCT that reset the storage cache. Are you running a pre-Dencun network?"
-                        );
-                    });
-                    self.clear();
-                    return Ok(())
-                }
-
-                if account.info.is_none() {
-                    self.0.account_cache.remove(addr);
-                    continue;
-                }
+            // Storage carries no account status, so a destroyed account leaves its cached words in
+            // place. A re-created account still has post-block info that must be written below.
+            if account.was_destroyed() && account.info.is_none() {
+                self.0.account_cache.remove(addr);
+                continue;
             }
 
             // If we have an account that was modified, but it has a `None` account info, some wild
@@ -1193,14 +1165,15 @@ impl ExecutionCache {
                 return Err(())
             };
 
-            // Now we iterate over all storage and make updates to the cached storage values
-            for (key, slot) in &account.storage {
-                self.insert_storage(*addr, (*key).into(), Some(slot.present_value));
-            }
-
             // Insert will update if present, so we just use the new account info as the new value
             // for the account cache
             self.insert_account(*addr, Some(Account::from(account_info)));
+        }
+
+        for (account, words) in &state_updates.storage {
+            for (word, slot) in words {
+                self.insert_storage(*account, *word, Some(slot.present_value));
+            }
         }
 
         Ok(())
@@ -1321,7 +1294,7 @@ mod tests {
     #[test]
     fn test_empty_storage_cached_state_provider() {
         let address = Address::random();
-        let storage_key = StorageKey::random();
+        let storage_key = WordIndex::from_be_bytes(B256::random().0);
         let account = ExtendedAccount::new(0, U256::ZERO);
 
         let provider = MockEthProvider::default();
@@ -1342,7 +1315,7 @@ mod tests {
     #[test]
     fn test_uncached_storage_cached_state_provider() {
         let address = Address::random();
-        let storage_key = StorageKey::random();
+        let storage_key = WordIndex::from_be_bytes(B256::random().0);
         let storage_value = U256::ONE;
         let account =
             ExtendedAccount::new(0, U256::ZERO).extend_storage(vec![(storage_key, storage_value)]);
@@ -1365,7 +1338,7 @@ mod tests {
     #[test]
     fn test_get_storage_populated() {
         let address = Address::random();
-        let storage_key = StorageKey::random();
+        let storage_key = WordIndex::from_be_bytes(B256::random().0);
         let storage_value = U256::ONE;
 
         let caches = ExecutionCache::new(1000);
@@ -1379,7 +1352,7 @@ mod tests {
     #[test]
     fn test_get_storage_empty() {
         let address = Address::random();
-        let storage_key = StorageKey::random();
+        let storage_key = WordIndex::from_be_bytes(B256::random().0);
 
         let caches = ExecutionCache::new(1000);
         caches.insert_storage(address, storage_key, None);
@@ -1423,96 +1396,42 @@ mod tests {
     }
 
     #[test]
-    fn test_insert_state_destroyed_account_with_code_clears_cache() {
-        let caches = ExecutionCache::new(1000);
+    fn test_insert_state_destroyed_account_removes_only_account() {
+        // A contract and an EOA: storage carries no account status, so neither clears words.
+        for code_hash in [B256::random(), alloy_primitives::KECCAK256_EMPTY] {
+            let caches = ExecutionCache::new(1000);
 
-        // Pre-populate caches with some data
-        let addr1 = Address::random();
-        let addr2 = Address::random();
-        let storage_key = StorageKey::random();
-        caches.insert_account(addr1, Some(Account::default()));
-        caches.insert_account(addr2, Some(Account::default()));
-        caches.insert_storage(addr1, storage_key, Some(U256::from(42)));
+            let addr1 = Address::random();
+            let addr2 = Address::random();
+            let storage_key = WordIndex::from_be_bytes(B256::random().0);
+            caches.insert_account(addr1, Some(Account::default()));
+            caches.insert_account(addr2, Some(Account::default()));
+            caches.insert_storage(addr1, storage_key, Some(U256::from(42)));
 
-        // Verify caches are populated
-        assert!(caches.0.account_cache.get(&addr1).is_some());
-        assert!(caches.0.account_cache.get(&addr2).is_some());
-        assert!(caches.0.storage_cache.get(&(addr1, storage_key)).is_some());
+            let bundle = BundleState {
+                state: HashMap::from_iter([(
+                    addr1,
+                    BundleAccount::new(
+                        Some(AccountInfo {
+                            balance: U256::from(100),
+                            nonce: 1,
+                            code_hash,
+                            code: None,
+                            ..Default::default()
+                        }),
+                        None, // Destroyed
+                        AccountStatus::Destroyed,
+                    ),
+                )]),
+                ..Default::default()
+            };
 
-        let bundle = BundleState {
-            // BundleState with a destroyed contract (had code)
-            state: HashMap::from_iter([(
-                Address::random(),
-                BundleAccount::new(
-                    Some(AccountInfo {
-                        nonce: 1,
-                        code_hash: B256::random(), // Non-empty code hash
-                        code: None,
-                        ..Default::default()
-                    }),
-                    None, // Destroyed, so no current info
-                    Default::default(),
-                    AccountStatus::Destroyed,
-                ),
-            )]),
-            contracts: Default::default(),
-            reverts: Default::default(),
-            state_size: 0,
-            reverts_size: 0,
-        };
+            assert!(caches.insert_state(&bundle).is_ok());
 
-        // Insert state should clear all caches because a contract was destroyed
-        let result = caches.insert_state(&bundle);
-        assert!(result.is_ok());
-
-        // Verify all caches were cleared
-        assert!(caches.0.account_cache.get(&addr1).is_none());
-        assert!(caches.0.account_cache.get(&addr2).is_none());
-        assert!(caches.0.storage_cache.get(&(addr1, storage_key)).is_none());
-    }
-
-    #[test]
-    fn test_insert_state_destroyed_account_without_code_removes_only_account() {
-        let caches = ExecutionCache::new(1000);
-
-        // Pre-populate caches with some data
-        let addr1 = Address::random();
-        let addr2 = Address::random();
-        let storage_key = StorageKey::random();
-        caches.insert_account(addr1, Some(Account::default()));
-        caches.insert_account(addr2, Some(Account::default()));
-        caches.insert_storage(addr1, storage_key, Some(U256::from(42)));
-
-        let bundle = BundleState {
-            // BundleState with a destroyed EOA (no code)
-            state: HashMap::from_iter([(
-                addr1,
-                BundleAccount::new(
-                    Some(AccountInfo {
-                        balance: U256::from(100),
-                        nonce: 1,
-                        code_hash: alloy_primitives::KECCAK256_EMPTY, // Empty code hash = EOA
-                        code: None,
-                        ..Default::default()
-                    }),
-                    None, // Destroyed
-                    Default::default(),
-                    AccountStatus::Destroyed,
-                ),
-            )]),
-            contracts: Default::default(),
-            reverts: Default::default(),
-            state_size: 0,
-            reverts_size: 0,
-        };
-
-        // Insert state should only remove the destroyed account
-        assert!(caches.insert_state(&bundle).is_ok());
-
-        // Verify only addr1 was removed, other data is still present
-        assert!(caches.0.account_cache.get(&addr1).is_none());
-        assert!(caches.0.account_cache.get(&addr2).is_some());
-        assert!(caches.0.storage_cache.get(&(addr1, storage_key)).is_some());
+            assert!(caches.0.account_cache.get(&addr1).is_none());
+            assert!(caches.0.account_cache.get(&addr2).is_some());
+            assert_eq!(caches.0.storage_cache.get(&(addr1, storage_key)), Some(U256::from(42)));
+        }
     }
 
     #[test]
@@ -1520,8 +1439,8 @@ mod tests {
         let caches = ExecutionCache::new(1000);
         let addr = Address::random();
         let other_addr = Address::random();
-        let key = StorageKey::from(U256::from(1));
-        let other_key = StorageKey::from(U256::from(2));
+        let key = U256::from(1);
+        let other_key = U256::from(2);
         let provider = MockEthProvider::default();
         provider.extend_accounts(vec![(addr, ExtendedAccount::new(0, U256::from(100)))]);
         let state_provider =
@@ -1543,12 +1462,15 @@ mod tests {
                         ..Default::default()
                     }),
                     Some(current_info.clone()),
-                    HashMap::from_iter([(
-                        U256::from(1),
-                        StorageSlot::new_changed(U256::ZERO, U256::from(7)),
-                    )]),
                     AccountStatus::DestroyedChanged,
                 ),
+            )]),
+            storage: HashMap::from_iter([(
+                addr,
+                HashMap::from_iter([(
+                    U256::from(1),
+                    StorageSlot::new_changed(U256::ZERO, U256::from(7)),
+                )]),
             )]),
             ..Default::default()
         };
@@ -1577,17 +1499,13 @@ mod tests {
                 BundleAccount::new(
                     None, // No original info
                     None, // Destroyed
-                    Default::default(),
                     AccountStatus::Destroyed,
                 ),
             )]),
-            contracts: Default::default(),
-            reverts: Default::default(),
-            state_size: 0,
-            reverts_size: 0,
+            ..Default::default()
         };
 
-        // Insert state should only remove the destroyed account (no code = no full clear)
+        // Insert state should only remove the destroyed account
         assert!(caches.insert_state(&bundle).is_ok());
 
         // Verify only addr1 was removed
@@ -1607,14 +1525,10 @@ mod tests {
                 BundleAccount::new(
                     None, // No original info
                     None, // Destroyed
-                    Default::default(),
                     AccountStatus::Destroyed,
                 ),
             )]),
-            contracts: Default::default(),
-            reverts: Default::default(),
-            state_size: 0,
-            reverts_size: 0,
+            ..Default::default()
         };
 
         assert!(caches.insert_state(&bundle).is_ok());

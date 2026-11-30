@@ -1,10 +1,10 @@
 //! Database adapters for payload building.
 use alloy_primitives::{
-    map::{AddressMap, B256Map, Entry, HashMap, U256Map},
+    map::{AddressMap, B256Map, Entry, HashMap},
     Address, B256, U256,
 };
 pub use evm2::{bytecode::Bytecode, evm::AccountInfo};
-use evm2::{evm::Database, interpreter::Word};
+use evm2::{evm::Database, interpreter::Word, AccountKey, AccountKeyMap, WordIndex, WordIndexMap};
 
 /// A container type that caches reads from an underlying [`Database`].
 ///
@@ -30,8 +30,10 @@ use evm2::{evm::Database, interpreter::Word};
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct CachedReads {
-    /// Block state account with storage.
-    pub accounts: AddressMap<CachedAccount>,
+    /// Account infos, where `None` is an account known not to exist.
+    pub accounts: AddressMap<Option<AccountInfo>>,
+    /// Storage words by account key, then word index.
+    pub storage: AccountKeyMap<WordIndexMap<U256>>,
     /// Created contracts.
     pub contracts: B256Map<Bytecode>,
     /// Block hash mapped to the block number.
@@ -55,8 +57,22 @@ impl CachedReads {
     }
 
     /// Inserts an account info into the cache.
-    pub fn insert_account(&mut self, address: Address, info: AccountInfo, storage: U256Map<U256>) {
-        self.accounts.insert(address, CachedAccount { info: Some(info), storage });
+    pub fn insert_account(&mut self, address: Address, info: AccountInfo) {
+        self.accounts.insert(address, Some(info));
+    }
+
+    /// Inserts storage words of one account into the cache.
+    pub fn insert_storage(
+        &mut self,
+        account: AccountKey,
+        words: impl IntoIterator<Item = (WordIndex, U256)>,
+    ) {
+        self.storage.entry(account).or_default().extend(words);
+    }
+
+    /// Returns the number of cached storage words.
+    pub fn storage_len(&self) -> usize {
+        self.storage.values().map(|words| words.len()).sum()
     }
 
     /// Extends current cache with entries from another [`CachedReads`] instance.
@@ -64,6 +80,9 @@ impl CachedReads {
     /// Note: It is expected that both instances are based on the exact same state.
     pub fn extend(&mut self, other: Self) {
         self.accounts.extend(other.accounts);
+        for (account, words) in other.storage {
+            self.storage.entry(account).or_default().extend(words);
+        }
         self.contracts.extend(other.contracts);
         self.block_hashes.extend(other.block_hashes);
     }
@@ -107,10 +126,8 @@ impl<DB: Database> Database for CachedReadsDbMut<'_, DB> {
 
     fn get_account(&mut self, address: &Address) -> Result<Option<AccountInfo>, Self::Error> {
         let basic = match self.cached.accounts.entry(*address) {
-            Entry::Occupied(entry) => entry.get().info.clone(),
-            Entry::Vacant(entry) => {
-                entry.insert(CachedAccount::new(self.db.get_account(address)?)).info.clone()
-            }
+            Entry::Occupied(entry) => entry.get().clone(),
+            Entry::Vacant(entry) => entry.insert(self.db.get_account(address)?).clone(),
         };
         Ok(basic)
     }
@@ -123,26 +140,10 @@ impl<DB: Database> Database for CachedReadsDbMut<'_, DB> {
         Ok(code)
     }
 
-    fn get_storage(&mut self, address: &Address, index: &Word) -> Result<Word, Self::Error> {
-        match self.cached.accounts.entry(*address) {
-            Entry::Occupied(mut acc_entry) => match acc_entry.get_mut().storage.entry(*index) {
-                Entry::Occupied(entry) => Ok(*entry.get()),
-                Entry::Vacant(entry) => Ok(*entry.insert(self.db.get_storage(address, index)?)),
-            },
-            Entry::Vacant(acc_entry) => {
-                // acc needs to be loaded for us to access slots.
-                let info = self.db.get_account(address)?;
-                let (account, value) = if info.is_some() {
-                    let value = self.db.get_storage(address, index)?;
-                    let mut account = CachedAccount::new(info);
-                    account.storage.insert(*index, value);
-                    (account, value)
-                } else {
-                    (CachedAccount::new(info), U256::ZERO)
-                };
-                acc_entry.insert(account);
-                Ok(value)
-            }
+    fn get_storage(&mut self, account: &AccountKey, word: &WordIndex) -> Result<Word, Self::Error> {
+        match self.cached.storage.entry(*account).or_default().entry(*word) {
+            Entry::Occupied(entry) => Ok(*entry.get()),
+            Entry::Vacant(entry) => Ok(*entry.insert(self.db.get_storage(account, word)?)),
         }
     }
 
@@ -153,22 +154,6 @@ impl<DB: Database> Database for CachedReadsDbMut<'_, DB> {
             Entry::Vacant(entry) => *entry.insert(self.db.get_block_hash(&U256::from(number))?),
         };
         Ok(hash)
-    }
-}
-
-/// Cached account contains the account state with storage
-/// but lacks the account status.
-#[derive(Debug, Clone)]
-pub struct CachedAccount {
-    /// Account state.
-    pub info: Option<AccountInfo>,
-    /// Account's storage.
-    pub storage: U256Map<U256>,
-}
-
-impl CachedAccount {
-    fn new(info: Option<AccountInfo>) -> Self {
-        Self { info, storage: U256Map::default() }
     }
 }
 
@@ -189,7 +174,7 @@ mod tests {
         // Create primary cache
         let mut primary = {
             let mut cache = CachedReads::default();
-            cache.accounts.insert(address1, CachedAccount::new(Some(AccountInfo::default())));
+            cache.accounts.insert(address1, Some(AccountInfo::default()));
             cache.contracts.insert(hash1, Bytecode::default());
             cache.block_hashes.insert(1, hash1);
             cache
@@ -198,7 +183,7 @@ mod tests {
         // Create additional cache
         let additional = {
             let mut cache = CachedReads::default();
-            cache.accounts.insert(address2, CachedAccount::new(Some(AccountInfo::default())));
+            cache.accounts.insert(address2, Some(AccountInfo::default()));
             cache.contracts.insert(hash2, Bytecode::default());
             cache.block_hashes.insert(2, hash2);
             cache
@@ -268,7 +253,11 @@ mod tests {
             Ok(self.code.clone())
         }
 
-        fn get_storage(&mut self, _address: &Address, _key: &Word) -> Result<Word, Self::Error> {
+        fn get_storage(
+            &mut self,
+            _account: &AccountKey,
+            _word: &WordIndex,
+        ) -> Result<Word, Self::Error> {
             self.reads.storage.set(self.reads.storage.get() + 1);
             Ok(self.storage)
         }
@@ -313,7 +302,31 @@ mod tests {
         assert_eq!(reads.block_hashes.get(), 1);
 
         assert!(cached.accounts.contains_key(&address));
+        assert_eq!(cached.storage[&address][&key], value);
         assert!(cached.contracts.contains_key(&code_hash));
         assert_eq!(cached.block_hashes.get(&1), Some(&block_hash));
+    }
+
+    #[test]
+    fn storage_of_an_absent_account_reads_the_backing_database() {
+        let address = Address::repeat_byte(1);
+        let key = U256::from(4);
+        let value = U256::from(5);
+        let reads = Rc::new(ReadCounts::default());
+        let db = CountingDb {
+            account: None,
+            code: Bytecode::default(),
+            storage: value,
+            block_hash: B256::ZERO,
+            reads: reads.clone(),
+        };
+
+        let mut cached = CachedReads::default();
+        let mut db = cached.as_db_mut(db);
+
+        assert!(db.get_account(&address).unwrap().is_none());
+        assert_eq!(db.get_storage(&address, &key).unwrap(), value);
+        assert_eq!(db.get_storage(&address, &key).unwrap(), value);
+        assert_eq!(reads.storage.get(), 1);
     }
 }

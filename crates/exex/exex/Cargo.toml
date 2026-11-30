@@ -60,7 +60,6 @@ reth-tracing.workspace = true
 reth-trie-common = { workspace = true, features = ["serde-bincode-compat"] }
 
 alloy-genesis.workspace = true
-evm2.workspace = true
 
 rand.workspace = true
 secp256k1.workspace = true
@@ -82,5 +81,4 @@ serde = [
     "reth-ethereum-primitives/serde",
     "reth-chain-state/serde",
     "reth-execution-types/serde",
-    "evm2/serde",
 ]

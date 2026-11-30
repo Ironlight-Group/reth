@@ -6,7 +6,7 @@ use crate::common::{
 };
 use alloy_consensus::{transaction::TxHashRef, BlockHeader, TxReceipt};
 use alloy_eip7928::bal::Bal;
-use alloy_primitives::{Address, B256, U256};
+use alloy_primitives::{Address, U256};
 use clap::Parser;
 use eyre::WrapErr;
 use reth_chainspec::{EthChainSpec, EthereumHardforks, Hardforks};
@@ -15,14 +15,16 @@ use reth_cli_util::cancellation::CancellationToken;
 use reth_consensus::FullConsensus;
 use reth_evm::{database::StateProviderDatabase, execute::Executor, ConfigureEvm};
 use reth_node_core::args::JitArgs;
-use reth_primitives_traits::{format_gas_throughput, Account, BlockBody, GotExpected};
+use reth_primitives_traits::{
+    format_gas_throughput, Account, AccountKey, BlockBody, GotExpected, WordIndex,
+};
 use reth_provider::{
     providers::BlockchainProvider, BlockHashReader, BlockNumReader, BlockReader, ChainSpecProvider,
     DatabaseProviderFactory, ReceiptProvider, StaticFileProviderFactory, TransactionVariant,
 };
 use reth_stages::stages::calculate_gas_used_from_headers;
 use reth_storage_api::{ChangeSetReader, DBProvider, StateProvider, StorageChangeSetReader};
-use reth_trie::bundle_state::{AccountInfoRevert, BundleState, RevertToSlot};
+use reth_trie::bundle_state::{AccountInfoRevert, BundleState};
 use std::{
     collections::HashMap,
     sync::{
@@ -398,9 +400,7 @@ impl<C: ChainSpecParser<ChainSpec: EthChainSpec + Hardforks + EthereumHardforks>
 
 /// Verifies reverts against database changesets.
 ///
-/// For each block, reverts must match changeset entries exactly. No extra slots/accounts
-/// in reverts for non-destroyed accounts. Destroyed accounts may have extra changeset slots
-/// (from DB storage wipe) absent from reverts.
+/// For each block, the account and storage reverts must match the changeset entries exactly.
 fn verify_bundle_against_changesets<P>(
     provider: &P,
     bundle: &BundleState,
@@ -419,12 +419,12 @@ where
             .map(|cs| (cs.address, cs.info))
             .collect();
 
-        let mut cs_storage: HashMap<Address, HashMap<B256, U256>> = HashMap::new();
+        let mut cs_storage: HashMap<AccountKey, HashMap<WordIndex, U256>> = HashMap::new();
         for (bna, entry) in provider.storage_changeset(block_number)? {
             cs_storage.entry(bna.address()).or_default().insert(entry.key, entry.value);
         }
 
-        for (addr, revert) in block_reverts {
+        for (addr, revert) in &block_reverts.accounts {
             // Verify account info
             match &revert.account {
                 AccountInfoRevert::DoNothing => {
@@ -453,38 +453,33 @@ where
                     );
                 }
             }
+        }
 
-            // Verify storage slots — remove matched changeset entries as we go
-            let mut cs_slots = cs_storage.get_mut(addr);
-            for (slot_key, revert_slot) in &revert.storage {
-                let b256_key = B256::from(*slot_key);
-                let cs_value = cs_slots.as_mut().and_then(|s| s.remove(&b256_key));
-                match (revert_slot, cs_value) {
-                    // When a contract is selfdestructed and re-created at the same address
-                    // within the same block, revm marks slots touched by the new contract
-                    // as `Destroyed` and never reads the original DB value, so
-                    // `to_previous_value()` would resolve to zero, which might be wrong.
-                    (RevertToSlot::Destroyed, _) => {}
-                    (RevertToSlot::Some(prev), Some(cs_value)) => eyre::ensure!(
-                        *prev == cs_value,
-                        "Block {block_number}: {addr} slot {b256_key} mismatch: \
-                         revert={prev} cs={cs_value}",
-                    ),
-                    (RevertToSlot::Some(_), None) => eyre::ensure!(
-                        revert.wipe_storage,
-                        "Block {block_number}: {addr} slot {b256_key} in reverts but not in changeset",
-                    ),
-                }
-            }
-
-            // Any remaining cs_storage slots for this address must be from a destroyed account
-            if let Some(remaining) = cs_slots.filter(|s| !s.is_empty()) {
+        // Verify storage words, removing matched changeset entries as we go
+        for (account, words) in &block_reverts.storage {
+            let mut cs_words = cs_storage.remove(account).unwrap_or_default();
+            for (word, prev) in words {
+                let cs_value = cs_words.remove(word).ok_or_else(|| {
+                    eyre::eyre!(
+                        "Block {block_number}: {account} word {word} in reverts but not in changeset"
+                    )
+                })?;
                 eyre::ensure!(
-                    revert.wipe_storage,
-                    "Block {block_number}: {addr} has {} unmatched storage slots in changeset",
-                    remaining.len(),
+                    *prev == cs_value,
+                    "Block {block_number}: {account} word {word} mismatch: \
+                     revert={prev} cs={cs_value}",
                 );
             }
+            eyre::ensure!(
+                cs_words.is_empty(),
+                "Block {block_number}: {account} has {} unmatched storage words in changeset",
+                cs_words.len(),
+            );
+        }
+        if let Some(account) = cs_storage.keys().next() {
+            eyre::bail!(
+                "Block {block_number}: storage of {account} in changeset but not in reverts"
+            );
         }
 
         // Any remaining cs_accounts entries had no corresponding revert

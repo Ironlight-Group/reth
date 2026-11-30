@@ -38,10 +38,6 @@ use tracing::*;
 
 use super::missing_static_data_error;
 
-/// Slot-preimage database for recovering plain storage keys from hashed keys during
-/// pre-Cancun `SELFDESTRUCT` handling.
-pub mod slot_preimages;
-
 /// The execution stage executes all transactions and
 /// update history indexes.
 ///
@@ -464,31 +460,8 @@ where
                         .storage_history
                         .is_some_and(|m| m.should_prune(block_number, max_block))
                 {
-                    reverts.clear();
+                    *reverts = Default::default();
                 }
-            }
-        }
-
-        // When using hashed state (storage.v2), inject plain storage-slot keys into wipe
-        // reverts for self-destructed accounts. Without this, the changeset writer would only
-        // see hashed slot keys (from `HashedStorages`) which pollutes the entire codebase.
-        //
-        // SELFDESTRUCT no longer destroys storage post-Cancun, so this is only needed for
-        // pre-Cancun blocks. Post-Cancun we can remove the preimage db entirely.
-        if provider.cached_storage_settings().use_hashed_state() {
-            let start_header = provider
-                .header_by_number(start_block)?
-                .ok_or_else(|| ProviderError::HeaderNotFound(start_block.into()))?;
-
-            let path = provider.storage_path().join("preimage");
-            if !provider.chain_spec().is_cancun_active_at_timestamp(start_header.timestamp()) {
-                if !blocks.is_empty() && exex_state.is_none() {
-                    exex_state = Some(state.clone());
-                }
-                slot_preimages::inject_plain_wipe_slots(&path, provider, &mut state)?;
-            } else if path.exists() {
-                // Post-Cancun: no more self-destructs, preimage db is no longer needed.
-                let _ = std::fs::remove_dir_all(&path);
             }
         }
 
@@ -779,7 +752,7 @@ where
 mod tests {
     use super::*;
     use crate::{stages::MERKLE_STAGE_DEFAULT_REBUILD_THRESHOLD, test_utils::TestStageDB};
-    use alloy_primitives::{address, hex_literal::hex, keccak256, Address, B256, U256};
+    use alloy_primitives::{address, hex_literal::hex, keccak256, Address, U256};
     use alloy_rlp::Decodable;
     use assert_matches::assert_matches;
     use reth_chainspec::{ChainSpecBuilder, EthereumHardfork, ForkCondition};
@@ -800,7 +773,7 @@ mod tests {
     use reth_prune_types::{PruneMode, ReceiptsLogPruneConfig};
     use reth_stages_api::StageUnitCheckpoint;
     use reth_testing_utils::generators;
-    use reth_trie::bundle_state::{AccountStatus, BundleAccount};
+
     use std::collections::BTreeMap;
 
     fn stage() -> ExecutionStage<EthEvmConfig> {
@@ -821,49 +794,6 @@ mod tests {
             MERKLE_STAGE_DEFAULT_REBUILD_THRESHOLD,
             ExExManagerHandle::empty(),
         )
-    }
-
-    #[test]
-    fn destroyed_storage_is_materialized_without_reverts() {
-        let factory = create_test_provider_factory();
-        let provider = factory.database_provider_rw().unwrap();
-        let address = Address::repeat_byte(0x11);
-        let hashed_address = keccak256(address);
-        let first_slot = B256::repeat_byte(0x22);
-        let second_slot = B256::repeat_byte(0x33);
-
-        provider
-            .tx_ref()
-            .put::<tables::HashedStorages>(
-                hashed_address,
-                StorageEntry { key: first_slot, value: U256::from(2) },
-            )
-            .unwrap();
-        provider
-            .tx_ref()
-            .put::<tables::HashedStorages>(
-                hashed_address,
-                StorageEntry { key: second_slot, value: U256::from(3) },
-            )
-            .unwrap();
-
-        let mut state = ExecutionOutcome::<()>::default();
-        state.bundle.state.insert(
-            address,
-            BundleAccount::new(
-                Some(Default::default()),
-                None,
-                Default::default(),
-                AccountStatus::Destroyed,
-            ),
-        );
-
-        let hashed_state = provider.latest().hashed_post_state(&state.bundle).unwrap();
-
-        let storage = &hashed_state.storages[&hashed_address];
-        assert_eq!(storage.storage[&first_slot], U256::ZERO);
-        assert_eq!(storage.storage[&second_slot], U256::ZERO);
-        assert!(state.bundle.reverts.is_empty());
     }
 
     #[test]
@@ -1129,7 +1059,7 @@ mod tests {
                 // Get on dupsort would return only first value. This is good enough for this test.
                 assert!(matches!(
                     provider.tx_ref().get::<tables::PlainStorageState>(account1),
-                    Ok(Some(entry)) if entry.key == B256::with_last_byte(1) && entry.value == U256::from(2)
+                    Ok(Some(entry)) if entry.key == U256::from(1) && entry.value == U256::from(2)
                 ));
             }
 
@@ -1368,21 +1298,14 @@ mod tests {
             .tx_ref()
             .put::<tables::Bytecodes>(code_hash, Bytecode::new_raw(code.into()))
             .unwrap();
-        // set storage to check when account gets destroyed.
-        provider
-            .tx_ref()
-            .put::<tables::PlainStorageState>(
-                destroyed_address,
-                StorageEntry { key: B256::ZERO, value: U256::ZERO },
-            )
-            .unwrap();
-        provider
-            .tx_ref()
-            .put::<tables::PlainStorageState>(
-                destroyed_address,
-                StorageEntry { key: B256::with_last_byte(1), value: U256::ONE },
-            )
-            .unwrap();
+        // Storage carries no account status, so these words outlive the destroyed account.
+        let destroyed_storage = [
+            StorageEntry { key: U256::ZERO, value: U256::ZERO },
+            StorageEntry { key: U256::from(1), value: U256::ONE },
+        ];
+        for entry in destroyed_storage {
+            provider.tx_ref().put::<tables::PlainStorageState>(destroyed_address, entry).unwrap();
+        }
 
         provider.commit().unwrap();
 
@@ -1395,11 +1318,6 @@ mod tests {
         // assert unwind stage
         let provider = test_db.factory.database_provider_rw().unwrap();
         assert!(matches!(provider.basic_account(&destroyed_address), Ok(None)));
-
-        assert!(matches!(
-            provider.tx_ref().get::<tables::PlainStorageState>(destroyed_address),
-            Ok(None)
-        ));
         // drops tx so that it returns write privilege to test_tx
         drop(provider);
         let plain_accounts = test_db.table::<tables::PlainAccountState>().unwrap();
@@ -1422,7 +1340,7 @@ mod tests {
                 )
             ]
         );
-        assert!(plain_storage.is_empty());
+        assert_eq!(plain_storage, destroyed_storage.map(|entry| (destroyed_address, entry)));
 
         let account_changesets = test_db.table::<tables::AccountChangeSets>().unwrap();
         let storage_changesets = test_db.table::<tables::StorageChangeSets>().unwrap();
@@ -1442,19 +1360,7 @@ mod tests {
             ]
         );
 
-        assert_eq!(
-            storage_changesets,
-            vec![
-                (
-                    (block.number, destroyed_address).into(),
-                    StorageEntry { key: B256::ZERO, value: U256::ZERO }
-                ),
-                (
-                    (block.number, destroyed_address).into(),
-                    StorageEntry { key: B256::with_last_byte(1), value: U256::ONE }
-                )
-            ]
-        );
+        assert!(storage_changesets.is_empty());
     }
 
     #[test]

@@ -1,6 +1,5 @@
 use super::SaveBlocksInput;
 use crate::{
-    changesets_utils::StorageRevertsIter,
     providers::{
         database::{chain::ChainStorage, metrics, DatabaseProviderMetrics},
         rocksdb::{
@@ -32,7 +31,7 @@ use alloy_eips::BlockHashOrNumber;
 use alloy_primitives::{
     keccak256,
     map::{hash_map, AddressSet, B256Map, HashMap},
-    Address, BlockHash, BlockNumber, StorageKey, StorageValue, TxHash, TxNumber, B256,
+    Address, BlockHash, BlockNumber, StorageValue, TxHash, TxNumber, B256,
 };
 use itertools::Itertools;
 use parking_lot::RwLock;
@@ -40,7 +39,7 @@ use rayon::slice::ParallelSliceMut;
 use reth_chain_state::ExecutedBlock;
 use reth_chainspec::{ChainInfo, ChainSpecProvider, EthChainSpec};
 use reth_db_api::{
-    cursor::{DbCursorRO, DbCursorRW, DbDupCursorRO, DbDupCursorRW},
+    cursor::{DbCursorRO, DbCursorRW, DbDupCursorRO},
     database::{Database, ReaderTxnTracker},
     models::{
         sharded_key, storage_sharded_key::StorageShardedKey, AccountBeforeTx, BlockNumberAddress,
@@ -58,8 +57,8 @@ use reth_execution_types::{
 };
 use reth_node_types::{BlockTy, BodyTy, HeaderTy, NodeTypes, ReceiptTy, TxTy};
 use reth_primitives_traits::{
-    Account, Block as _, BlockBody as _, Bytecode, FastInstant as Instant, RecoveredBlock,
-    SealedHeader, StorageEntry,
+    Account, AccountKey, Block as _, BlockBody as _, Bytecode, FastInstant as Instant,
+    HashedStorageEntry, RecoveredBlock, SealedHeader, StorageEntry, WordIndex,
 };
 use reth_prune_types::{
     PruneCheckpoint, PruneMode, PruneModes, PruneSegment, MINIMUM_UNWIND_SAFE_DISTANCE,
@@ -1263,7 +1262,7 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
         account_changeset: Vec<(u64, AccountBeforeTx)>,
         storage_changeset: Vec<(BlockNumberAddress, StorageEntry)>,
         mut get_account: impl FnMut(Address) -> ProviderResult<Option<Account>>,
-        mut get_storage: impl FnMut(Address, StorageKey) -> ProviderResult<Option<StorageValue>>,
+        mut get_storage: impl FnMut(AccountKey, WordIndex) -> ProviderResult<Option<StorageValue>>,
     ) -> ProviderResult<(BundleStateInit, RevertsInit)> {
         // iterate previous value and get plain state value to create changeset
         // Double option around Account represent if Account state is know (first option) and
@@ -1367,7 +1366,7 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
             storage_changeset,
             |address| Ok(hashed_accounts_cursor.seek_exact(keccak256(address))?.map(|kv| kv.1)),
             |address, storage_key| {
-                let hashed_storage_key = keccak256(storage_key);
+                let hashed_storage_key = keccak256(B256::from(storage_key));
                 Ok(hashed_storage_cursor
                     .seek_by_key_subkey(keccak256(address), hashed_storage_key)?
                     .filter(|s| s.key == hashed_storage_key)
@@ -1645,8 +1644,8 @@ impl<TX: DbTx, N: NodeTypes> StorageChangeSetReader for DatabaseProvider<TX, N> 
     fn get_storage_before_block(
         &self,
         block_number: BlockNumber,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageEntry>> {
         if self.cached_storage_settings().storage_v2 {
             self.static_file_provider.get_storage_before_block(block_number, address, storage_key)
@@ -1796,8 +1795,8 @@ impl<TX: DbTx + 'static, N: NodeTypes> HistoryReader for DatabaseProvider<TX, N>
 
     fn storage_history_info(
         &self,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
         block_number: BlockNumber,
         lowest_available_block_number: Option<BlockNumber>,
     ) -> ProviderResult<HistoryInfo> {
@@ -2503,8 +2502,8 @@ impl<TX: DbTxMut + DbTx, N: NodeTypes> DatabaseProvider<TX, N> {
 impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N> {
     fn plain_state_storages(
         &self,
-        addresses_with_keys: impl IntoIterator<Item = (Address, impl IntoIterator<Item = B256>)>,
-    ) -> ProviderResult<Vec<(Address, Vec<StorageEntry>)>> {
+        addresses_with_keys: impl IntoIterator<Item = (AccountKey, impl IntoIterator<Item = WordIndex>)>,
+    ) -> ProviderResult<Vec<(AccountKey, Vec<StorageEntry>)>> {
         if self.cached_storage_settings().use_hashed_state() {
             let mut hashed_storage = self.tx.cursor_dup_read::<tables::HashedStorages>()?;
 
@@ -2515,7 +2514,7 @@ impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N>
                     storage
                         .into_iter()
                         .map(|key| -> ProviderResult<_> {
-                            let hashed_key = keccak256(key);
+                            let hashed_key = keccak256(B256::from(key));
                             let value = hashed_storage
                                 .seek_by_key_subkey(hashed_address, hashed_key)?
                                 .filter(|v| v.key == hashed_key)
@@ -2551,11 +2550,11 @@ impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N>
     fn changed_storages_with_range(
         &self,
         range: RangeInclusive<BlockNumber>,
-    ) -> ProviderResult<BTreeMap<Address, BTreeSet<B256>>> {
+    ) -> ProviderResult<BTreeMap<AccountKey, BTreeSet<WordIndex>>> {
         if self.cached_storage_settings().storage_v2 {
             self.storage_changesets_range(range)?.into_iter().try_fold(
                 BTreeMap::new(),
-                |mut accounts: BTreeMap<Address, BTreeSet<B256>>, entry| {
+                |mut accounts: BTreeMap<AccountKey, BTreeSet<WordIndex>>, entry| {
                     let (BlockNumberAddress((_, address)), storage_entry) = entry;
                     accounts.entry(address).or_default().insert(storage_entry.key);
                     Ok(accounts)
@@ -2569,7 +2568,7 @@ impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N>
                 // it is needed as it is dup table.
                 .try_fold(
                     BTreeMap::new(),
-                    |mut accounts: BTreeMap<Address, BTreeSet<B256>>, entry| {
+                    |mut accounts: BTreeMap<AccountKey, BTreeSet<WordIndex>>, entry| {
                         let (BlockNumberAddress((_, address)), storage_entry) = entry?;
                         accounts.entry(address).or_default().insert(storage_entry.key);
                         Ok(accounts)
@@ -2581,11 +2580,11 @@ impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N>
     fn changed_storages_and_blocks_with_range(
         &self,
         range: RangeInclusive<BlockNumber>,
-    ) -> ProviderResult<BTreeMap<(Address, B256), Vec<u64>>> {
+    ) -> ProviderResult<BTreeMap<(AccountKey, WordIndex), Vec<u64>>> {
         if self.cached_storage_settings().storage_v2 {
             self.storage_changesets_range(range)?.into_iter().try_fold(
                 BTreeMap::new(),
-                |mut storages: BTreeMap<(Address, B256), Vec<u64>>, (index, storage)| {
+                |mut storages: BTreeMap<(AccountKey, WordIndex), Vec<u64>>, (index, storage)| {
                     storages
                         .entry((index.address(), storage.key))
                         .or_default()
@@ -2599,7 +2598,7 @@ impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N>
             let storage_changeset_lists =
                 changeset_cursor.walk_range(BlockNumberAddress::range(range))?.try_fold(
                     BTreeMap::new(),
-                    |mut storages: BTreeMap<(Address, B256), Vec<u64>>,
+                    |mut storages: BTreeMap<(AccountKey, WordIndex), Vec<u64>>,
                      entry|
                      -> ProviderResult<_> {
                         let (index, storage) = entry?;
@@ -2749,47 +2748,25 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
         // Write storage changes
         if config.write_storage_changesets {
             tracing::trace!("Writing storage changes");
-            let mut storages_cursor =
-                self.tx_ref().cursor_dup_write::<tables::PlainStorageState>()?;
             for (block_index, mut storage_changes) in reverts.storage.into_iter().enumerate() {
                 let block_number = first_block + block_index as BlockNumber;
 
                 tracing::trace!(block_number, "Writing block change");
-                // sort changes by address.
-                storage_changes.par_sort_unstable_by_key(|a| a.address);
+                // sort changes by account.
+                storage_changes.par_sort_unstable_by_key(|a| a.account);
                 let total_changes =
                     storage_changes.iter().map(|change| change.storage_revert.len()).sum();
                 let mut changeset = Vec::with_capacity(total_changes);
-                for PlainStorageRevert { address, wiped, storage_revert } in storage_changes {
-                    let mut storage = storage_revert
-                        .into_iter()
-                        .map(|(k, v)| (B256::from(k), v))
-                        .collect::<Vec<_>>();
-                    // sort storage slots by key.
+                for PlainStorageRevert { account, storage_revert: mut storage } in storage_changes {
+                    // sort words by index.
                     storage.par_sort_unstable_by_key(|a| a.0);
 
-                    // If we are writing the primary storage wipe transition, the pre-existing
-                    // storage state has to be taken from the database and written to storage
-                    // history. See [StorageWipe::Primary] for more details.
-                    //
-                    // TODO(mediocregopher): This could be rewritten in a way which doesn't
-                    // require collecting wiped entries into a Vec like this, see
-                    // `write_storage_trie_changesets`.
-                    let mut wiped_storage = Vec::new();
-                    if wiped {
-                        tracing::trace!(?address, "Wiping storage");
-                        if let Some((_, entry)) = storages_cursor.seek_exact(address)? {
-                            wiped_storage.push((entry.key, entry.value));
-                            while let Some(entry) = storages_cursor.next_dup_val()? {
-                                wiped_storage.push((entry.key, entry.value))
-                            }
-                        }
-                    }
-
-                    tracing::trace!(?address, ?storage, "Writing storage reverts");
-                    for (key, value) in StorageRevertsIter::new(storage, wiped_storage) {
-                        changeset.push(StorageBeforeTx { address, key, value });
-                    }
+                    tracing::trace!(?account, ?storage, "Writing storage reverts");
+                    changeset.extend(storage.into_iter().map(|(key, value)| StorageBeforeTx {
+                        address: account,
+                        key,
+                        value,
+                    }));
                 }
 
                 let mut storage_changesets_writer =
@@ -2823,7 +2800,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
         // sort all entries so they can be written to database in more performant way.
         // and take smaller memory footprint.
         changes.accounts.par_sort_by_key(|a| a.0);
-        changes.storage.par_sort_by_key(|a| a.address);
+        changes.storage.par_sort_by_key(|a| a.account);
         changes.contracts.par_sort_by_key(|a| a.0);
 
         if !self.cached_storage_settings().use_hashed_state() {
@@ -2841,19 +2818,14 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
                 }
             }
 
-            // Write new storage state and wipe storage if needed.
+            // Write new storage state.
             tracing::trace!(len = changes.storage.len(), "Writing new storage state");
             let mut storages_cursor =
                 self.tx_ref().cursor_dup_write::<tables::PlainStorageState>()?;
-            for PlainStorageChangeset { address, wipe_storage, storage } in changes.storage {
-                // Wiping of storage.
-                if wipe_storage && storages_cursor.seek_exact(address)?.is_some() {
-                    storages_cursor.delete_current_duplicates()?;
-                }
-                // cast storages to B256.
+            for PlainStorageChangeset { account: address, storage } in changes.storage {
                 let mut storage = storage
                     .into_iter()
-                    .map(|(k, value)| StorageEntry { key: k.into(), value })
+                    .map(|(key, value)| StorageEntry { key, value })
                     .collect::<Vec<_>>();
                 // sort storage slots by key.
                 storage.par_sort_unstable_by_key(|a| a.key);
@@ -2901,7 +2873,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
             self.tx_ref().cursor_dup_write::<tables::HashedStorages>()?;
         for (hashed_address, storage) in sorted_storages {
             for (hashed_slot, value) in storage.storage_slots_ref() {
-                let entry = StorageEntry { key: *hashed_slot, value: *value };
+                let entry = HashedStorageEntry { key: *hashed_slot, value: *value };
 
                 if let Some(db_entry) =
                     hashed_storage_cursor.seek_by_key_subkey(*hashed_address, entry.key)? &&
@@ -2994,9 +2966,9 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
 
                 for (storage_key, (old_storage_value, _new_storage_value)) in storage {
                     let hashed_address = keccak256(address);
-                    let hashed_storage_key = keccak256(storage_key);
+                    let hashed_storage_key = keccak256(B256::from(*storage_key));
                     let storage_entry =
-                        StorageEntry { key: hashed_storage_key, value: *old_storage_value };
+                        HashedStorageEntry { key: hashed_storage_key, value: *old_storage_value };
                     if hashed_storage_cursor
                         .seek_by_key_subkey(hashed_address, hashed_storage_key)?
                         .is_some_and(|s| s.key == hashed_storage_key)
@@ -3157,9 +3129,9 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
 
                 for (storage_key, (old_storage_value, _new_storage_value)) in storage {
                     let hashed_address = keccak256(address);
-                    let hashed_storage_key = keccak256(storage_key);
+                    let hashed_storage_key = keccak256(B256::from(*storage_key));
                     let storage_entry =
-                        StorageEntry { key: hashed_storage_key, value: *old_storage_value };
+                        HashedStorageEntry { key: hashed_storage_key, value: *old_storage_value };
                     if hashed_storage_cursor
                         .seek_by_key_subkey(hashed_address, hashed_storage_key)?
                         .is_some_and(|s| s.key == hashed_storage_key)
@@ -3425,7 +3397,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
         let mut hashed_storages = changesets
             .into_iter()
             .map(|(BlockNumberAddress((_, address)), storage_entry)| {
-                let hashed_key = keccak256(storage_entry.key);
+                let hashed_key = keccak256(B256::from(storage_entry.key));
                 (keccak256(address), hashed_key, storage_entry.value)
             })
             .collect::<Vec<_>>();
@@ -3446,7 +3418,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
             }
 
             if !value.is_zero() {
-                hashed_storage.upsert(hashed_address, &StorageEntry { key, value })?;
+                hashed_storage.upsert(hashed_address, &HashedStorageEntry { key, value })?;
             }
         }
         Ok(hashed_storage_keys)
@@ -3468,7 +3440,7 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
         let hashed_storages =
             storages.into_iter().fold(BTreeMap::new(), |mut map, (address, storage)| {
                 let storage = storage.into_iter().fold(BTreeMap::new(), |mut map, entry| {
-                    map.insert(keccak256(entry.key), entry.value);
+                    map.insert(keccak256(B256::from(entry.key)), entry.value);
                     map
                 });
                 map.insert(keccak256(address), storage);
@@ -3493,7 +3465,8 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
                 }
 
                 if !value.is_zero() {
-                    hashed_storage_cursor.upsert(hashed_address, &StorageEntry { key, value })?;
+                    hashed_storage_cursor
+                        .upsert(hashed_address, &HashedStorageEntry { key, value })?;
                 }
                 Ok(())
             })
@@ -3614,7 +3587,9 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HistoryWriter for DatabaseProvi
 
     fn insert_storage_history_index(
         &self,
-        storage_transitions: impl IntoIterator<Item = ((Address, B256), impl IntoIterator<Item = u64>)>,
+        storage_transitions: impl IntoIterator<
+            Item = ((AccountKey, WordIndex), impl IntoIterator<Item = u64>),
+        >,
     ) -> ProviderResult<()> {
         self.append_history_index::<_, tables::StoragesHistory>(
             storage_transitions,
@@ -3898,14 +3873,23 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> BlockWriter
         // within the same transaction.
         let (account_transitions, storage_transitions) = {
             let mut account_transitions: BTreeMap<Address, Vec<u64>> = BTreeMap::new();
-            let mut storage_transitions: BTreeMap<(Address, B256), Vec<u64>> = BTreeMap::new();
-            for (block_idx, block_reverts) in execution_outcome.bundle.reverts.iter().enumerate() {
+            let mut storage_transitions: BTreeMap<(AccountKey, WordIndex), Vec<u64>> =
+                BTreeMap::new();
+            // The plain reverts are the rows the changesets get, so the indices match them.
+            let reverts = execution_outcome.bundle.reverts.to_plain_state_reverts();
+            for (block_idx, (accounts, storage)) in
+                reverts.accounts.into_iter().zip(reverts.storage).enumerate()
+            {
                 let block_number = first_number + block_idx as u64;
-                for (address, account_revert) in block_reverts {
-                    account_transitions.entry(*address).or_default().push(block_number);
-                    for storage_key in account_revert.storage.keys() {
-                        let key = B256::from(*storage_key);
-                        storage_transitions.entry((*address, key)).or_default().push(block_number);
+                for (address, _) in accounts {
+                    account_transitions.entry(address).or_default().push(block_number);
+                }
+                for revert in storage {
+                    for (word, _) in revert.storage_revert {
+                        storage_transitions
+                            .entry((revert.account, word))
+                            .or_default()
+                            .push(block_number);
                     }
                 }
             }
@@ -5161,7 +5145,7 @@ mod tests {
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
                     BlockNumberAddress((9, address)),
-                    StorageEntry { key: B256::from(U256::from(slot)), value: U256::from(1) },
+                    StorageEntry { key: U256::from(slot), value: U256::from(1) },
                 )
                 .unwrap();
         }
@@ -5356,8 +5340,8 @@ mod tests {
         let address = Address::random();
         let hashed_address = keccak256(address);
 
-        let plain_slot = B256::random();
-        let hashed_slot = keccak256(plain_slot);
+        let plain_slot = U256::from_be_bytes(B256::random().0);
+        let hashed_slot = keccak256(B256::from(plain_slot));
 
         let current_value = U256::from(100);
         let old_value = U256::from(42);
@@ -5367,7 +5351,7 @@ mod tests {
             .tx
             .cursor_dup_write::<tables::HashedStorages>()
             .unwrap()
-            .upsert(hashed_address, &StorageEntry { key: hashed_slot, value: current_value })
+            .upsert(hashed_address, &HashedStorageEntry { key: hashed_slot, value: current_value })
             .unwrap();
 
         let changesets = vec![(
@@ -5425,8 +5409,8 @@ mod tests {
         let provider_rw = factory.provider_rw().unwrap();
 
         let mut state_init: BundleStateInit = AddressMap::default();
-        let mut storage_map: B256Map<(U256, U256)> = B256Map::default();
-        storage_map.insert(slot_key, (U256::ZERO, U256::from(10)));
+        let mut storage_map = alloy_primitives::map::U256Map::default();
+        storage_map.insert(slot, (U256::ZERO, U256::from(10)));
         state_init.insert(
             address,
             (
@@ -5440,10 +5424,7 @@ mod tests {
         let mut block_reverts: AddressMap<AccountRevertInit> = AddressMap::default();
         block_reverts.insert(
             address,
-            (
-                Some(Some(Account::default())),
-                vec![StorageEntry { key: slot_key, value: U256::ZERO }],
-            ),
+            (Some(Some(Account::default())), vec![StorageEntry { key: slot, value: U256::ZERO }]),
         );
         reverts_init.insert(1, block_reverts);
 
@@ -5480,10 +5461,10 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot_key)
+            .seek_by_key_subkey(address, slot)
             .unwrap()
             .unwrap();
-        assert_eq!(storage_entry.key, slot_key);
+        assert_eq!(storage_entry.key, slot);
         assert_eq!(storage_entry.value, U256::from(10));
 
         let hashed_entry = provider_rw
@@ -5515,7 +5496,7 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert!(!storage_cs_entries.is_empty());
-        assert_eq!(storage_cs_entries[0].1.key, slot_key);
+        assert_eq!(storage_cs_entries[0].1.key, slot);
 
         provider_rw.remove_state_above(0).unwrap();
 
@@ -5533,9 +5514,9 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot_key)
+            .seek_by_key_subkey(address, slot)
             .unwrap();
-        assert!(storage_gone.is_none() || storage_gone.unwrap().key != slot_key);
+        assert!(storage_gone.is_none() || storage_gone.unwrap().key != slot);
 
         let account_cs_after = provider_rw
             .tx
@@ -5568,8 +5549,8 @@ mod tests {
         let address = Address::random();
         let hashed_address = keccak256(address);
 
-        let plain_slot = B256::random();
-        let hashed_slot = keccak256(plain_slot);
+        let plain_slot = U256::from_be_bytes(B256::random().0);
+        let hashed_slot = keccak256(B256::from(plain_slot));
 
         let current_value = U256::from(100);
         let old_value = U256::from(42);
@@ -5579,7 +5560,7 @@ mod tests {
             .tx
             .cursor_dup_write::<tables::HashedStorages>()
             .unwrap()
-            .upsert(hashed_address, &StorageEntry { key: hashed_slot, value: current_value })
+            .upsert(hashed_address, &HashedStorageEntry { key: hashed_slot, value: current_value })
             .unwrap();
 
         let changesets = vec![(
@@ -5668,7 +5649,8 @@ mod tests {
             .unwrap();
 
         let hashed_state =
-            HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle.state()).into_sorted();
+            HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle.state(), &bundle.storage)
+                .into_sorted();
         provider_rw.write_hashed_state(&hashed_state).unwrap();
 
         let plain_storage_entries = provider_rw
@@ -5681,7 +5663,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             plain_storage_entries,
-            vec![(address, StorageEntry { key: slot_key, value: U256::from(10) })]
+            vec![(address, StorageEntry { key: slot, value: U256::from(10) })]
         );
 
         let hashed_entry = provider_rw
@@ -5699,7 +5681,7 @@ mod tests {
         let sf = factory.static_file_provider();
         let storage_cs = sf.storage_changeset(1).unwrap();
         assert!(!storage_cs.is_empty());
-        assert_eq!(storage_cs[0].1.key, slot_key);
+        assert_eq!(storage_cs[0].1.key, slot);
 
         let account_cs = sf.account_block_changeset(1).unwrap();
         assert!(!account_cs.is_empty());
@@ -5788,8 +5770,11 @@ mod tests {
 
             let bundle = builder.build();
 
-            let hashed_state =
-                HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle.state()).into_sorted();
+            let hashed_state = HashedPostState::from_bundle_state::<KeccakKeyHasher>(
+                bundle.state(),
+                &bundle.storage,
+            )
+            .into_sorted();
 
             let header = Header {
                 number: block_num,
@@ -5903,7 +5888,7 @@ mod tests {
 
                 for (_, entry) in &storage_cs {
                     assert!(
-                        entry.key != keccak256(entry.key),
+                        B256::from(entry.key) != keccak256(B256::from(entry.key)),
                         "v2: static file storage changeset should have plain slot keys"
                     );
                 }
@@ -5921,8 +5906,7 @@ mod tests {
 
                     for s in 1..=slots_per_account as u64 {
                         let slot = U256::from(s + acct_idx as u64 * 100);
-                        let slot_key = B256::from(slot);
-                        let shards = rocksdb.storage_history_shards(address, slot_key).unwrap();
+                        let shards = rocksdb.storage_history_shards(address, slot).unwrap();
                         assert!(
                             !shards.is_empty(),
                             "v2: RocksDB StoragesHistory missing for block {block_num} acct {acct_idx} slot {s}"
@@ -5992,7 +5976,6 @@ mod tests {
 
         let address = Address::with_last_byte(1);
         let slot = U256::from(5);
-        let slot_key = B256::from(slot);
 
         {
             let sf = factory.static_file_provider();
@@ -6077,10 +6060,10 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot_key)
+            .seek_by_key_subkey(address, slot)
             .unwrap()
             .unwrap();
-        assert_eq!(plain_entry.key, slot_key);
+        assert_eq!(plain_entry.key, slot);
         assert_eq!(plain_entry.value, U256::from(10));
 
         let hashed_accounts = provider_rw.tx.entries::<tables::HashedAccounts>().unwrap();
@@ -6094,7 +6077,7 @@ mod tests {
         let sf = factory.static_file_provider();
         let storage_cs = sf.storage_changeset(1).unwrap();
         assert!(!storage_cs.is_empty(), "v2: storage changesets should be in static files");
-        assert_eq!(storage_cs[0].1.key, slot_key, "v2: changeset key should be plain");
+        assert_eq!(storage_cs[0].1.key, slot, "v2: changeset key should be plain");
 
         provider_rw.remove_state_above(0).unwrap();
 
@@ -6113,10 +6096,10 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot_key)
+            .seek_by_key_subkey(address, slot)
             .unwrap();
         assert!(
-            storage_gone.is_none() || storage_gone.unwrap().key != slot_key,
+            storage_gone.is_none() || storage_gone.unwrap().key != slot,
             "v2: storage should be reverted (removed or different key)"
         );
 
@@ -6133,7 +6116,7 @@ mod tests {
         factory.set_storage_settings_cache(StorageSettings::v2());
 
         let address = Address::with_last_byte(1);
-        let slot_key = B256::with_last_byte(42);
+        let slot_key = U256::from(42);
 
         {
             let rocksdb = factory.rocksdb_provider();

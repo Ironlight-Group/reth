@@ -236,8 +236,8 @@ impl Account {
 
         let mut storage_cursor = tx.cursor_dup_read::<tables::PlainStorageState>()?;
         for (slot, value) in &self.storage {
-            if let Some(entry) = storage_cursor.seek_by_key_subkey(address, B256::from(*slot))? {
-                if U256::from_be_bytes(entry.key.0) == *slot {
+            if let Some(entry) = storage_cursor.seek_by_key_subkey(address, *slot)? {
+                if entry.key == *slot {
                     assert_equal(
                         *value,
                         entry.value,

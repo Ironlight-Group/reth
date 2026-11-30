@@ -232,7 +232,7 @@ fn state_provider_example<T: StateProvider, H: HeaderProvider>(
     // Can get account / storage state with simple point queries
     let account = provider.basic_account(&address)?;
     let code = provider.account_code(&address)?;
-    let storage_value = provider.storage(address, storage_key)?;
+    let storage_value = provider.storage(address, storage_key.into())?;
 
     println!(
         "state at block #{number}: addr={address:?}, nonce={}, balance={}, storage[{:?}]={:?}, has_code={}",

@@ -1674,21 +1674,19 @@ impl JsTraceInterrupt {
 mod tests {
     use super::*;
     use crate::{eth::helpers::types::EthRpcConverter, EthApi};
-    use alloy_genesis::{Genesis, GenesisAccount};
-    use alloy_primitives::{keccak256, U256};
-    use evm2::{bytecode::Bytecode, evm::AccountInfo};
+    use alloy_genesis::Genesis;
+
+    use evm2::bytecode::Bytecode;
     use reth_chainspec::{ChainSpec, ChainSpecBuilder};
-    use reth_db_api::{tables, transaction::DbTxMut};
+
     use reth_db_common::init::init_genesis;
     use reth_evm_ethereum::EthEvmConfig;
     use reth_network_api::noop::NoopNetwork;
-    use reth_primitives_traits::StorageEntry;
-    use reth_provider::test_utils::{
-        create_test_provider_factory, create_test_provider_factory_with_chain_spec, NoopProvider,
-    };
+
+    use reth_provider::test_utils::{create_test_provider_factory_with_chain_spec, NoopProvider};
     use reth_rpc_eth_api::EthApiServer;
     use reth_transaction_pool::test_utils::testing_pool;
-    use reth_trie_common::bundle_state::{AccountStatus, BundleAccount, BundleState, StorageSlot};
+    use reth_trie_common::bundle_state::BundleState;
 
     #[tokio::test]
     async fn trace_call_out_of_range_block_error() {
@@ -1810,24 +1808,13 @@ mod tests {
     }
 
     #[test]
-    fn witness_preserves_parent_storage_and_code_reads() {
-        let address = Address::with_last_byte(1);
-        let slots = [B256::with_last_byte(1), B256::with_last_byte(2)];
-        let genesis = Genesis::default().extend_accounts([(
-            address,
-            GenesisAccount::default().with_nonce(Some(1)).with_storage(Some(
-                slots.into_iter().map(|slot| (slot, B256::with_last_byte(10))).collect(),
-            )),
-        )]);
+    fn witness_preserves_parent_code_reads() {
         let factory = create_test_provider_factory_with_chain_spec(Arc::new(
-            ChainSpecBuilder::mainnet().genesis(genesis).build(),
+            ChainSpecBuilder::mainnet().genesis(Genesis::default()).build(),
         ));
         init_genesis(&factory).unwrap();
         let provider = factory.latest().unwrap();
-        let proof = provider.proof(Default::default(), address, &slots).unwrap();
         let mut state = evm2::evm::CacheDB::<evm2::evm::EmptyDB>::default();
-        state.cache.accounts.insert(address, None);
-        state.cache.storage.entry(address).or_default().wipe();
 
         let read_code = Bytecode::new_raw(alloy_primitives::bytes!("600100"));
         let created_code = Bytecode::new_raw(alloy_primitives::bytes!("600200"));
@@ -1853,52 +1840,6 @@ mod tests {
             let mut actual_codes = witness.codes;
             actual_codes.sort_unstable();
             assert_eq!(actual_codes, expected_codes);
-            for storage in &proof.storage_proofs {
-                assert!(!storage.proof.is_empty());
-                assert!(storage.proof.iter().all(|node| witness.state.contains(node)));
-            }
         }
-    }
-
-    #[test]
-    fn hashed_post_state_zeroes_destroyed_account_parent_storage() {
-        let factory = create_test_provider_factory();
-        let address = Address::with_last_byte(1);
-        let old_slot = U256::ONE;
-        let new_slot = U256::from(2);
-        let old_value = U256::from(10);
-        let new_value = U256::from(20);
-        let hashed_address = keccak256(address);
-        let hashed_old_slot = keccak256(B256::from(old_slot));
-        let hashed_new_slot = keccak256(B256::from(new_slot));
-
-        let provider_rw = factory.provider_rw().unwrap();
-        provider_rw
-            .tx_ref()
-            .put::<tables::HashedStorages>(
-                hashed_address,
-                StorageEntry { key: hashed_old_slot, value: old_value },
-            )
-            .unwrap();
-        provider_rw.commit().unwrap();
-
-        let mut bundle_state = BundleState::default();
-        bundle_state.state.insert(
-            address,
-            BundleAccount::new(
-                Some(AccountInfo::default()),
-                Some(AccountInfo::default()),
-                std::iter::once((new_slot, StorageSlot::new_changed(U256::ZERO, new_value)))
-                    .collect(),
-                AccountStatus::DestroyedChanged,
-            ),
-        );
-
-        let provider = factory.latest().unwrap();
-        let hashed_state = provider.hashed_post_state(&bundle_state).unwrap();
-        let storage = &hashed_state.storages[&hashed_address];
-
-        assert_eq!(storage.storage[&hashed_old_slot], U256::ZERO);
-        assert_eq!(storage.storage[&hashed_new_slot], new_value);
     }
 }

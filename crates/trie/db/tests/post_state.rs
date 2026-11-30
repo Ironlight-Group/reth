@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use proptest_arbitrary_interop::arb;
 use reth_db::{tables, test_utils::create_test_rw_db};
 use reth_db_api::{database::Database, transaction::DbTxMut};
-use reth_primitives_traits::{Account, StorageEntry};
+use reth_primitives_traits::{Account, HashedStorageEntry};
 use reth_trie::{
     hashed_cursor::{
         HashedCursor, HashedCursorFactory, HashedPostStateCursorFactory, HashedStorageCursor,
@@ -229,8 +229,11 @@ fn storage_is_empty() {
     db.update(|tx| {
         for (slot, value) in &db_storage {
             // insert storage entries to the database
-            tx.put::<tables::HashedStorages>(address, StorageEntry { key: *slot, value: *value })
-                .unwrap();
+            tx.put::<tables::HashedStorages>(
+                address,
+                HashedStorageEntry { key: *slot, value: *value },
+            )
+            .unwrap();
         }
     })
     .unwrap();
@@ -275,8 +278,11 @@ fn storage_cursor_correct_order() {
     db.update(|tx| {
         for (slot, value) in &db_storage {
             // insert zero value accounts to the database
-            tx.put::<tables::HashedStorages>(address, StorageEntry { key: *slot, value: *value })
-                .unwrap();
+            tx.put::<tables::HashedStorages>(
+                address,
+                HashedStorageEntry { key: *slot, value: *value },
+            )
+            .unwrap();
         }
     })
     .unwrap();
@@ -315,7 +321,8 @@ fn zero_value_storage_entries_are_discarded() {
     db.update(|tx| {
         for (slot, value) in db_storage {
             // insert storage entries to the database
-            tx.put::<tables::HashedStorages>(address, StorageEntry { key: slot, value }).unwrap();
+            tx.put::<tables::HashedStorages>(address, HashedStorageEntry { key: slot, value })
+                .unwrap();
         }
     })
     .unwrap();
@@ -350,7 +357,7 @@ fn post_state_storages_take_precedence() {
             // insert zero value accounts to the database
             tx.put::<tables::HashedStorages>(
                 address,
-                StorageEntry { key: *slot, value: U256::ZERO },
+                HashedStorageEntry { key: *slot, value: U256::ZERO },
             )
             .unwrap();
         }
@@ -384,7 +391,7 @@ fn fuzz_hashed_storage_cursor() {
         db.update(|tx| {
             for (address, storage) in &db_storages {
                 for (slot, value) in storage {
-                    let entry = StorageEntry { key: *slot, value: *value };
+                    let entry = HashedStorageEntry { key: *slot, value: *value };
                     tx.put::<tables::HashedStorages>(*address, entry).unwrap();
                 }
             }
@@ -438,7 +445,7 @@ fn all_storage_slots_deleted_exact_keys() {
         for (key, value) in &db_entries {
             tx.put::<tables::HashedStorages>(
                 address,
-                StorageEntry { key: *key, value: U256::from(*value) },
+                HashedStorageEntry { key: *key, value: U256::from(*value) },
             )
             .unwrap();
         }

@@ -6,12 +6,13 @@ use crate::{
     },
     PrunerError,
 };
-use alloy_primitives::{map::HashMap, Address, BlockNumber, B256};
+use alloy_primitives::{map::HashMap, BlockNumber};
 use reth_db_api::{
     models::{storage_sharded_key::StorageShardedKey, BlockNumberAddress},
     tables,
     transaction::DbTxMut,
 };
+use reth_primitives_traits::{AccountKey, WordIndex};
 use reth_provider::{DBProvider, EitherWriter, RocksDBProviderFactory, StaticFileProviderFactory};
 use reth_prune_types::{
     PruneMode, PrunePurpose, PruneSegment, SegmentOutput, SegmentOutputCheckpoint,
@@ -159,7 +160,7 @@ impl StorageHistory {
             pruned_count: pruned_changesets,
             done,
         };
-        finalize_history_prune::<_, tables::StoragesHistory, (Address, B256), _>(
+        finalize_history_prune::<_, tables::StoragesHistory, (AccountKey, WordIndex), _>(
             provider,
             result,
             range_end,
@@ -233,7 +234,7 @@ impl StorageHistory {
             pruned_count: pruned_changesets,
             done,
         };
-        finalize_history_prune::<_, tables::StoragesHistory, (Address, B256), _>(
+        finalize_history_prune::<_, tables::StoragesHistory, (AccountKey, WordIndex), _>(
             provider,
             result,
             range_end,
@@ -566,7 +567,7 @@ mod tests {
 
         // Create storage entries
         let storage_entry = |key: u8| reth_primitives_traits::StorageEntry {
-            key: B256::with_last_byte(key),
+            key: U256::from(key),
             value: U256::from(100),
         };
 
@@ -716,7 +717,7 @@ mod tests {
         db.insert_changesets_to_static_files(changesets.clone(), None)
             .expect("insert changesets to static files");
 
-        let mut storage_indices: BTreeMap<(alloy_primitives::Address, B256), Vec<u64>> =
+        let mut storage_indices: BTreeMap<(alloy_primitives::Address, U256), Vec<u64>> =
             BTreeMap::new();
         for (block, changeset) in changesets.iter().enumerate() {
             for (address, _, storage_entries) in changeset {
@@ -815,7 +816,7 @@ mod tests {
         // Two storage changesets per block, so a budget of two makes every block "dense".
         const ENTRIES_PER_BLOCK: usize = 2;
         let (address, account) = random_eoa_accounts(&mut rng, 1).into_iter().next().unwrap();
-        let keys = [B256::with_last_byte(1), B256::with_last_byte(2)];
+        let keys = [U256::from(1), U256::from(2)];
         let changesets = (0..=20)
             .map(|_| {
                 vec![(

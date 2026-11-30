@@ -144,7 +144,7 @@ mod tests {
                     }
                 }
                 let bundle = block.into_bundle();
-                assert_eq!(bundle.storage(&contract, U256::ZERO), Some(U256::from(2)));
+                assert_eq!(bundle.storage(&contract, &U256::ZERO), Some(U256::from(2)));
                 assert_eq!(updates.len(), if stream_state { 2 } else { 0 });
                 if stream_state {
                     // Account order within an update follows map iteration and is unspecified.
@@ -211,7 +211,10 @@ mod tests {
         for update in rx.try_iter() {
             streamed.extend(reth_execution_types::state_update_to_hashed_post_state(&update));
         }
-        let recomputed = HashedPostState::from_bundle_state::<KeccakKeyHasher>(&output.state.state);
+        let recomputed = HashedPostState::from_bundle_state::<KeccakKeyHasher>(
+            &output.state.state,
+            &output.state.storage,
+        );
         assert_eq!(streamed.into_sorted(), recomputed.into_sorted());
         Ok(output)
     }

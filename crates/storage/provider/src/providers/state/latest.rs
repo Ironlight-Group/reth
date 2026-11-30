@@ -3,13 +3,13 @@ use crate::{
 };
 use alloy_primitives::{Address, BlockNumber, Bytes, StorageKey, StorageValue, B256};
 use reth_db_api::{cursor::DbDupCursorRO, tables, transaction::DbTx};
-use reth_primitives_traits::{Account, Bytecode};
+use reth_primitives_traits::{Account, AccountKey, Bytecode, WordIndex};
 use reth_storage_api::{
     BytecodeReader, DBProvider, StateProofProvider, StorageRootProvider, StorageSettingsCache,
 };
 use reth_storage_errors::provider::{ProviderError, ProviderResult};
 use reth_trie::{
-    hashed_cursor::{zero_destroyed_account_storage, HashedPostStateCursorFactory},
+    hashed_cursor::HashedPostStateCursorFactory,
     proof::{Proof, StorageProof},
     proof_v2::MultiProofCalculator,
     trie_cursor::InMemoryTrieCursorFactory,
@@ -288,14 +288,10 @@ impl<Provider: DBProvider> HashedPostStateProvider for LatestStateProviderRef<'_
         &self,
         bundle_state: &reth_trie::bundle_state::BundleState,
     ) -> ProviderResult<HashedPostState> {
-        let mut hashed_state =
-            HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle_state.state());
-        zero_destroyed_account_storage(
-            &reth_trie_db::DatabaseHashedCursorFactory::new(self.tx()),
+        Ok(HashedPostState::from_bundle_state::<KeccakKeyHasher>(
             bundle_state.state(),
-            &mut hashed_state,
-        )?;
-        Ok(hashed_state)
+            &bundle_state.storage,
+        ))
     }
 }
 
@@ -305,13 +301,13 @@ impl<Provider: DBProvider + BlockHashReader + StorageSettingsCache> StateProvide
     /// Get storage by plain (unhashed) storage key slot.
     fn storage(
         &self,
-        account: Address,
-        storage_key: StorageKey,
+        account: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         if self.0.cached_storage_settings().use_hashed_state() {
             self.hashed_storage_lookup(
                 alloy_primitives::keccak256(account),
-                alloy_primitives::keccak256(storage_key),
+                alloy_primitives::keccak256(B256::from(storage_key)),
             )
         } else {
             let mut cursor = self.tx().cursor_dup_read::<tables::PlainStorageState>()?;
@@ -368,7 +364,7 @@ mod tests {
         tables,
         transaction::{DbTx, DbTxMut},
     };
-    use reth_primitives_traits::StorageEntry;
+    use reth_primitives_traits::{HashedStorageEntry, StorageEntry};
     use reth_storage_api::StorageSettingsCache;
 
     const fn assert_state_provider<T: StateProvider>() {}
@@ -385,15 +381,15 @@ mod tests {
         factory.set_storage_settings_cache(StorageSettings::v2());
 
         let address = Address::with_last_byte(1);
-        let slot = B256::with_last_byte(1);
+        let slot = U256::from(1);
 
         let hashed_address = keccak256(address);
-        let hashed_slot = keccak256(slot);
+        let hashed_slot = keccak256(B256::from(slot));
 
         let tx = factory.provider_rw().unwrap().into_tx();
         tx.put::<tables::HashedStorages>(
             hashed_address,
-            StorageEntry { key: hashed_slot, value: U256::from(42) },
+            HashedStorageEntry { key: hashed_slot, value: U256::from(42) },
         )
         .unwrap();
         tx.commit().unwrap();
@@ -404,12 +400,12 @@ mod tests {
         assert_eq!(provider_ref.storage(address, slot).unwrap(), None);
 
         let other_address = Address::with_last_byte(0x99);
-        let other_slot = B256::with_last_byte(0x99);
+        let other_slot = U256::from(0x99);
         assert_eq!(provider_ref.storage(other_address, other_slot).unwrap(), None);
 
         let tx = factory.provider_rw().unwrap().into_tx();
         let plain_address = Address::with_last_byte(2);
-        let plain_slot = B256::with_last_byte(2);
+        let plain_slot = U256::from(2);
         tx.put::<tables::PlainStorageState>(
             plain_address,
             StorageEntry { key: plain_slot, value: U256::from(99) },
@@ -428,7 +424,7 @@ mod tests {
         factory.set_storage_settings_cache(StorageSettings::v2());
 
         let address = Address::with_last_byte(1);
-        let slot = B256::with_last_byte(1);
+        let slot = U256::from(1);
 
         let db = factory.provider().unwrap();
         let provider_ref = LatestStateProviderRef::new(&db);
@@ -441,7 +437,7 @@ mod tests {
         assert!(!factory.provider().unwrap().cached_storage_settings().use_hashed_state());
 
         let address = Address::with_last_byte(1);
-        let slot = B256::with_last_byte(5);
+        let slot = U256::from(5);
 
         let tx = factory.provider_rw().unwrap().into_tx();
         tx.put::<tables::PlainStorageState>(
@@ -456,7 +452,7 @@ mod tests {
 
         assert_eq!(provider_ref.storage(address, slot).unwrap(), Some(U256::from(42)));
 
-        let other_slot = B256::with_last_byte(0x99);
+        let other_slot = U256::from(0x99);
         assert_eq!(provider_ref.storage(address, other_slot).unwrap(), None);
     }
 
@@ -466,14 +462,14 @@ mod tests {
         assert!(!factory.provider().unwrap().cached_storage_settings().use_hashed_state());
 
         let address = Address::with_last_byte(1);
-        let slot = B256::with_last_byte(5);
+        let slot = U256::from(5);
         let hashed_address = keccak256(address);
-        let hashed_slot = keccak256(slot);
+        let hashed_slot = keccak256(B256::from(slot));
 
         let tx = factory.provider_rw().unwrap().into_tx();
         tx.put::<tables::HashedStorages>(
             hashed_address,
-            StorageEntry { key: hashed_slot, value: U256::from(42) },
+            HashedStorageEntry { key: hashed_slot, value: U256::from(42) },
         )
         .unwrap();
         tx.commit().unwrap();

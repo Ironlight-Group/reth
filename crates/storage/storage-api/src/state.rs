@@ -5,12 +5,12 @@ use super::{
 use alloc::boxed::Box;
 use alloy_consensus::constants::KECCAK_EMPTY;
 use alloy_eips::{BlockId, BlockNumberOrTag};
-use alloy_primitives::{Address, BlockHash, BlockNumber, StorageKey, StorageValue, B256, U256};
+use alloy_primitives::{Address, BlockHash, BlockNumber, StorageValue, B256, U256};
 use auto_impl::auto_impl;
 #[cfg(feature = "chain-state")]
 use reth_chain_state::ExecutedBlock;
 use reth_execution_types::ExecutionOutcome;
-use reth_primitives_traits::{Bytecode, NodePrimitives};
+use reth_primitives_traits::{AccountKey, Bytecode, NodePrimitives, WordIndex};
 use reth_storage_errors::provider::ProviderResult;
 use reth_trie_common::{bundle_state::BundleState, HashedPostState};
 
@@ -44,8 +44,8 @@ pub trait StateProvider:
     /// Get storage of given account.
     fn storage(
         &self,
-        account: Address,
-        storage_key: StorageKey,
+        account: AccountKey,
+        storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>>;
 
     /// Get account code by its address.

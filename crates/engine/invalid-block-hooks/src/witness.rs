@@ -4,14 +4,14 @@ use alloy_eips::BlockId;
 use alloy_primitives::{Address, B256, U256};
 use alloy_rpc_client::RpcClient;
 use alloy_rpc_types_debug::ExecutionWitness;
-use evm2::{bytecode::Bytecode, evm::AccountInfo};
+use evm2::{bytecode::Bytecode, evm::AccountInfo, AccountKey, WordIndex};
 use reth_engine_primitives::InvalidBlockHook;
 use reth_evm::{database::StateProviderDatabase, ConfigureEvm, Executor};
 use reth_execution_types::BundleSource;
 use reth_primitives_traits::{NodePrimitives, RecoveredBlock, SealedHeader};
 use reth_provider::{BlockExecutionOutput, StateProvider, StateProviderFactory};
 use reth_trie::{
-    bundle_state::{AccountInfoRevert, AccountStatus, BundleState, RevertToSlot, StorageSlot},
+    bundle_state::{AccountRevert, AccountStatus, BundleState, StorageSlot},
     updates::TrieUpdates,
 };
 use serde::Serialize;
@@ -42,14 +42,12 @@ const MAX_RETAINED_BLOCKS: usize = 100;
 struct BundleStateSorted {
     /// Account state
     pub state: BTreeMap<Address, BundleAccountSorted>,
+    /// Storage by account key, then word index, with original and present values.
+    pub storage: BTreeMap<AccountKey, BTreeMap<WordIndex, StorageSlot>>,
     /// All created contracts in this block.
     pub contracts: BTreeMap<B256, Bytecode>,
-    /// Changes to revert
-    ///
-    /// **Note**: Inside vector is *not* sorted by address.
-    ///
-    /// But it is unique by address.
-    pub reverts: Vec<Vec<(Address, AccountRevertSorted)>>,
+    /// Changes to revert, one entry per block.
+    pub reverts: Vec<BlockRevertsSorted>,
     /// The size of the plain state in the bundle state
     pub state_size: usize,
     /// The size of reverts in the bundle state
@@ -61,23 +59,17 @@ struct BundleStateSorted {
 struct BundleAccountSorted {
     pub info: Option<AccountInfo>,
     pub original_info: Option<AccountInfo>,
-    /// Contains both original and present state.
-    /// When extracting changeset we compare if original value is different from present value.
-    /// If it is different we add it to changeset.
-    /// If Account was destroyed we ignore original value and compare present state with
-    /// `U256::ZERO`.
-    pub storage: BTreeMap<U256, StorageSlot>,
     /// Account status.
     pub status: AccountStatus,
 }
 
-/// Serializable version of `AccountRevert`
+/// Serializable version of `BlockReverts`
 #[derive(Debug, PartialEq, Eq)]
-struct AccountRevertSorted {
-    pub account: AccountInfoRevert,
-    pub storage: BTreeMap<U256, RevertToSlot>,
-    pub previous_status: AccountStatus,
-    pub wipe_storage: bool,
+struct BlockRevertsSorted {
+    /// Account reverts, in the order of the bundle.
+    pub accounts: Vec<(Address, AccountRevert)>,
+    /// Previous value of each changed word.
+    pub storage: BTreeMap<AccountKey, BTreeMap<WordIndex, U256>>,
 }
 
 /// Converts bundle state to sorted format for deterministic comparison
@@ -92,31 +84,29 @@ fn sort_bundle_state_for_comparison(bundle_state: &BundleState) -> BundleStateSo
                     BundleAccountSorted {
                         info: acc.info.clone(),
                         original_info: acc.original_info.clone(),
-                        storage: acc.storage.iter().map(|(k, v)| (*k, *v)).collect(),
                         status: acc.status,
                     },
                 )
             })
             .collect(),
+        storage: bundle_state
+            .storage
+            .iter()
+            .map(|(account, words)| (*account, words.iter().map(|(k, v)| (*k, *v)).collect()))
+            .collect(),
         contracts: bundle_state.contracts.iter().map(|(k, v)| (*k, v.clone())).collect(),
         reverts: bundle_state
             .reverts
             .iter()
-            .map(|block| {
-                block
+            .map(|block| BlockRevertsSorted {
+                accounts: block.accounts.clone(),
+                storage: block
+                    .storage
                     .iter()
-                    .map(|(addr, rev)| {
-                        (
-                            *addr,
-                            AccountRevertSorted {
-                                account: rev.account.clone(),
-                                storage: rev.storage.iter().map(|(k, v)| (*k, *v)).collect(),
-                                previous_status: rev.previous_status,
-                                wipe_storage: rev.wipe_storage,
-                            },
-                        )
+                    .map(|(account, words)| {
+                        (*account, words.iter().map(|(k, v)| (*k, *v)).collect())
                     })
-                    .collect()
+                    .collect(),
             })
             .collect(),
         state_size: bundle_state.state_size,
@@ -455,7 +445,7 @@ mod tests {
     use reth_ethereum_primitives::{Block, EthPrimitives};
     use reth_evm_ethereum::EthEvmConfig;
     use reth_provider::test_utils::MockEthProvider;
-    use reth_trie::bundle_state::{AccountRevert, BundleAccount};
+    use reth_trie::bundle_state::{BlockReverts, BundleAccount};
     use tempfile::TempDir;
     use tokio::{sync::Notify, time::timeout};
 
@@ -496,11 +486,11 @@ mod tests {
                     code: None,
                     ..Default::default()
                 }),
-                storage,
                 status: AccountStatus::default(),
             };
 
             bundle_state.state.insert(addr, bundle_account);
+            bundle_state.storage.insert(addr, storage);
         }
 
         // Generate realistic contract bytecode using generators
@@ -516,12 +506,11 @@ mod tests {
 
         // Add reverts for multiple blocks using different accounts
         let addresses: Vec<Address> = bundle_state.state.keys().copied().collect();
-        for (i, addr) in addresses.iter().take(2).enumerate() {
-            let revert = AccountRevert {
-                wipe_storage: i == 0, // First account has storage wiped
-                ..AccountRevert::default()
-            };
-            bundle_state.reverts.push(vec![(*addr, revert)]);
+        for addr in addresses.iter().take(2) {
+            bundle_state.reverts.push(BlockReverts {
+                accounts: vec![(*addr, AccountRevert::default())],
+                storage: Default::default(),
+            });
         }
 
         // Set realistic sizes
@@ -534,6 +523,7 @@ mod tests {
     fn hashed_state_for_bundle_state(bundle_state: BundleState) -> reth_trie::HashedPostState {
         reth_trie::HashedPostState::from_bundle_state::<reth_trie::KeccakKeyHasher>(
             &bundle_state.state,
+            &bundle_state.storage,
         )
     }
 
@@ -772,7 +762,6 @@ mod tests {
                         ..Default::default()
                     }),
                     original_info: None,
-                    storage: HashMap::default(),
                     status: AccountStatus::Changed,
                 },
             );

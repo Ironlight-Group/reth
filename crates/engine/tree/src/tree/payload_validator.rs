@@ -1621,12 +1621,12 @@ where
         let accounts_deleted =
             output.state.state.values().filter(|acc| acc.was_destroyed()).count();
         let storage_slots_changed =
-            output.state.state.values().map(|account| account.storage.len()).sum::<usize>();
+            output.state.storage.values().map(|words| words.len()).sum::<usize>();
         let storage_slots_deleted = output
             .state
-            .state
+            .storage
             .values()
-            .flat_map(|account| account.storage.values())
+            .flat_map(|words| words.values())
             .filter(|slot| {
                 slot.present_value.is_zero() && !slot.previous_or_original_value.is_zero()
             })

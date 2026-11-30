@@ -72,7 +72,7 @@ where
     }
 
     fn get_storage(&mut self, address: &Address, key: &Word) -> Result<Word, Self::Error> {
-        Ok(self.0.storage(*address, B256::from(*key))?.unwrap_or_default())
+        Ok(self.0.storage(*address, *key)?.unwrap_or_default())
     }
 
     fn get_block_hash(&mut self, number: &Word) -> Result<B256, Self::Error> {

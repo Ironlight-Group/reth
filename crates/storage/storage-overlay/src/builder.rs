@@ -4,10 +4,12 @@ use crate::{
 };
 use alloy_eips::BlockNumHash;
 use alloy_primitives::{
-    map::{AddressMap, AddressSet, B256Map, U256Map},
-    Address, BlockHash, BlockNumber, B256, U256,
+    map::{AddressMap, B256Map},
+    BlockHash, BlockNumber, B256, U256,
 };
-use evm2::{bytecode::Bytecode, evm::AccountInfo};
+use evm2::{
+    bytecode::Bytecode, evm::AccountInfo, AccountKey, AccountKeyMap, WordIndex, WordIndexMap,
+};
 use metrics::{Counter, Histogram};
 use reth_chain_state::{BlockState, ExecutedBlock};
 use reth_errors::{ProviderError, ProviderResult};
@@ -68,13 +70,8 @@ pub struct ExecutionOverlay {
     block_hashes: Vec<BlockNumHash>,
     /// Account state by address.
     accounts: AddressMap<Option<AccountInfo>>,
-    /// Storage values by address and slot.
-    storage: AddressMap<U256Map<U256>>,
-    /// Accounts whose storage was wiped during execution.
-    ///
-    /// An absent slot for one of these accounts is known to be zero, rather than falling back to
-    /// the durable database state.
-    storage_wipes: AddressSet,
+    /// Storage values by account key and word index.
+    storage: AccountKeyMap<WordIndexMap<U256>>,
     /// Bytecode by code hash.
     code_hashes: B256Map<Bytecode>,
 }
@@ -90,19 +87,14 @@ impl ExecutionOverlay {
         &self.accounts
     }
 
-    /// Returns the storage values by address and slot.
-    pub const fn storage(&self) -> &AddressMap<U256Map<U256>> {
+    /// Returns the storage values by account key and word index.
+    pub const fn storage(&self) -> &AccountKeyMap<WordIndexMap<U256>> {
         &self.storage
     }
 
-    /// Returns an explicitly observed storage value, or zero when the account's storage was
-    /// wiped.
-    pub(crate) fn storage_value(&self, address: Address, slot: U256) -> Option<U256> {
-        self.storage
-            .get(&address)
-            .and_then(|storage| storage.get(&slot))
-            .copied()
-            .or_else(|| self.storage_wipes.contains(&address).then_some(U256::ZERO))
+    /// Returns a storage value that execution wrote.
+    pub(crate) fn storage_value(&self, account: AccountKey, word: WordIndex) -> Option<U256> {
+        self.storage.get(&account).and_then(|storage| storage.get(&word)).copied()
     }
 
     /// Returns the bytecode by code hash.
@@ -121,7 +113,7 @@ impl ExecutionOverlay {
     }
 
     #[cfg(test)]
-    pub(crate) const fn storage_mut(&mut self) -> &mut AddressMap<U256Map<U256>> {
+    pub(crate) const fn storage_mut(&mut self) -> &mut AccountKeyMap<WordIndexMap<U256>> {
         &mut self.storage
     }
 
@@ -138,8 +130,8 @@ impl ExecutionOverlay {
 
     /// Extends this overlay with a later bundle state.
     fn extend_state(&mut self, state: &BundleState) {
-        let (accounts, storage, storage_wipes, code_hashes) =
-            (&mut self.accounts, &mut self.storage, &mut self.storage_wipes, &mut self.code_hashes);
+        let (accounts, storage, code_hashes) =
+            (&mut self.accounts, &mut self.storage, &mut self.code_hashes);
 
         #[allow(unused_mut)]
         let mut extend_accounts_and_storage = || {
@@ -147,16 +139,14 @@ impl ExecutionOverlay {
                 if account.info != account.original_info {
                     accounts.insert(*address, account.info.clone());
                 }
-                if account.was_destroyed() {
-                    storage_wipes.insert(*address);
-                    storage.remove(address);
-                }
-                if account.storage.is_empty() {
+            }
+            for (account, words) in &state.storage {
+                if words.is_empty() {
                     continue
                 }
-                let account_storage = storage.entry(*address).or_default();
-                for (slot, value) in &account.storage {
-                    account_storage.insert(*slot, value.present_value);
+                let account_storage = storage.entry(*account).or_default();
+                for (word, value) in words {
+                    account_storage.insert(*word, value.present_value);
                 }
             }
         };
@@ -993,25 +983,21 @@ mod tests {
     }
 
     #[test]
-    fn execution_overlay_zeroes_unobserved_storage_for_destroyed_accounts() {
+    fn execution_overlay_keeps_storage_of_destroyed_accounts() {
         let address = Address::with_last_byte(1);
         let mut state = BundleState::default();
         state.state.insert(
             address,
-            BundleAccount::new(
-                Some(AccountInfo::default()),
-                None,
-                Default::default(),
-                AccountStatus::Destroyed,
-            ),
+            BundleAccount::new(Some(AccountInfo::default()), None, AccountStatus::Destroyed),
         );
 
         let mut overlay = ExecutionOverlay::default();
         overlay.storage.entry(address).or_default().insert(U256::ZERO, U256::from(1));
         overlay.extend_state(&state);
 
-        assert!(!overlay.storage.contains_key(&address));
-        assert_eq!(overlay.storage_value(address, U256::ZERO), Some(U256::ZERO));
+        assert_eq!(overlay.accounts[&address], None);
+        assert_eq!(overlay.storage_value(address, U256::ZERO), Some(U256::from(1)));
+        assert_eq!(overlay.storage_value(address, U256::from(1)), None);
     }
 
     #[test]
@@ -1251,7 +1237,7 @@ mod tests {
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
                     BlockNumberAddress((block_number, address)),
-                    StorageEntry { key: B256::from(slot), value: U256::from(value) },
+                    StorageEntry { key: slot, value: U256::from(value) },
                 )
                 .unwrap();
         }
@@ -1322,7 +1308,7 @@ mod tests {
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
                     BlockNumberAddress((block_number, address)),
-                    StorageEntry { key: B256::from(slot), value: U256::from(storage_value) },
+                    StorageEntry { key: slot, value: U256::from(storage_value) },
                 )
                 .unwrap();
         }

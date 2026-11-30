@@ -4,6 +4,7 @@ use reth_primitives_traits::{Account, Block, Bytecode, RecoveredBlock};
 use reth_trie_common::bundle_state::{BundleAccount, BundleState};
 
 pub use evm2::block::BlockExecutionResult;
+use evm2::{AccountKey, WordIndex};
 
 /// [`BlockExecutionResult`] combined with state.
 #[derive(
@@ -54,11 +55,9 @@ impl<T> BlockExecutionOutput<T> {
         self.state.account(address)
     }
 
-    /// Get storage if value is known.
-    ///
-    /// This means that depending on status we can potentially return `U256::ZERO`.
-    pub fn storage(&self, address: &Address, storage_key: U256) -> Option<U256> {
-        self.state.storage(address, storage_key)
+    /// Returns the value of a storage word if the bundle holds it.
+    pub fn storage(&self, account: &AccountKey, word: WordIndex) -> Option<U256> {
+        self.state.storage(account, &word)
     }
 }
 

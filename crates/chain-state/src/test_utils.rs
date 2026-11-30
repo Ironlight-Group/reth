@@ -290,7 +290,7 @@ impl<N: NodePrimitives> TestBlockBuilder<N> {
 
         let hashed_state = reth_trie::HashedPostState::from_bundle_state::<
             reth_trie::KeccakKeyHasher,
-        >(bundle.state.iter())
+        >(bundle.state.iter(), &bundle.storage)
         .into_sorted();
 
         let block_receipts = if receipts.is_empty() {

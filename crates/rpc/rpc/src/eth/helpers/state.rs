@@ -56,10 +56,7 @@ mod tests {
 
     use super::*;
     use alloy_eips::BlockId;
-    use alloy_primitives::{
-        map::{AddressMap, B256Map},
-        Address, StorageKey, StorageValue, B256, U256,
-    };
+    use alloy_primitives::{map::AddressMap, Address, StorageKey, StorageValue, B256, U256};
     use alloy_rpc_types_eth::TransactionRequest;
     use alloy_serde::JsonStorageKey;
     use reth_chainspec::ChainSpec;
@@ -126,7 +123,7 @@ mod tests {
         // === Mock ===
         let storage_value = StorageValue::from(1337);
         let storage_key = StorageKey::random();
-        let storage: B256Map<_> = core::iter::once((storage_key, storage_value)).collect();
+        let storage = [(storage_key.into(), storage_value)];
 
         let accounts = AddressMap::from_iter([(
             address,

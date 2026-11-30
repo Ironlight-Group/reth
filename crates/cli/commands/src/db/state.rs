@@ -102,7 +102,7 @@ impl Command {
                 for (idx, entry) in walker.enumerate() {
                     let (_, storage_entry) = entry?;
                     if !storage_entry.value.is_zero() {
-                        entries.push((storage_entry.key, storage_entry.value));
+                        entries.push((storage_entry.key.into(), storage_entry.value));
                     }
                     if entries.len() >= limit {
                         break;
@@ -171,7 +171,7 @@ impl Command {
         let mut last_log = Instant::now();
 
         for (idx, key) in storage_keys.iter().enumerate() {
-            match provider.storage(address, *key) {
+            match provider.storage(address, (*key).into()) {
                 Ok(Some(value)) if !value.is_zero() => {
                     entries.push((*key, value));
                 }
@@ -232,7 +232,7 @@ impl Command {
             total_scanned += 1;
 
             if block_addr.address() == address {
-                keys.insert(storage_entry.key);
+                keys.insert(storage_entry.key.into());
             }
 
             if last_log.elapsed() >= LOG_INTERVAL {
@@ -334,13 +334,13 @@ impl Command {
                                 let end_key =
                                     reth_db_api::models::BlockNumberAddress((chunk_end, address));
 
-                                let mut local_keys = BTreeSet::new();
+                                let mut local_keys = BTreeSet::<B256>::new();
                                 let mut entries_in_chunk = 0usize;
 
                                 for entry in changeset_cursor.walk_range(start_key..=end_key)? {
                                     let (block_addr, storage_entry) = entry?;
                                     if block_addr.address() == address {
-                                        local_keys.insert(storage_entry.key);
+                                        local_keys.insert(storage_entry.key.into());
                                     }
                                     entries_in_chunk += 1;
                                 }

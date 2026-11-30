@@ -9,7 +9,7 @@ use reth_db_api::{
     transaction::{DbTx, DbTxMut},
 };
 use reth_etl::Collector;
-use reth_primitives_traits::StorageEntry;
+use reth_primitives_traits::{AccountKey, HashedStorageEntry, WordIndex};
 use reth_provider::{DBProvider, HashingWriter, StatsReader, StorageReader};
 use reth_stages_api::{
     BlockRangeOutput, EntitiesCheckpoint, ExecInput, ExecOutput, Stage, StageCheckpoint,
@@ -134,7 +134,7 @@ where
                         }
                         let mut addr_key = Vec::with_capacity(64);
                         addr_key.put_slice(hashed_addr.as_slice());
-                        addr_key.put_slice(keccak256(slot.key).as_slice());
+                        addr_key.put_slice(keccak256(B256::from(slot.key)).as_slice());
                         let _ = tx.send((addr_key, CompactU256::from(slot.value)));
                     }
                 });
@@ -162,7 +162,7 @@ where
                 let (addr_key, value) = item?;
                 cursor.append_dup(
                     B256::from_slice(&addr_key[..32]),
-                    StorageEntry {
+                    HashedStorageEntry {
                         key: B256::from_slice(&addr_key[32..]),
                         value: CompactU256::decompress_owned(value)?.into(),
                     },
@@ -190,7 +190,7 @@ where
                     (provider.changed_storages_with_range(from_block..=to_block)?, 0, to_block)
                 } else {
                     let mut changeset_cursor = tx.cursor_read::<tables::StorageChangeSets>()?;
-                    let mut changed: BTreeMap<Address, BTreeSet<B256>> = BTreeMap::new();
+                    let mut changed: BTreeMap<AccountKey, BTreeSet<WordIndex>> = BTreeMap::new();
                     let mut total_entries = 0u64;
                     let mut last_block = from_block;
 
@@ -295,7 +295,7 @@ mod tests {
         models::{BlockNumberAddress, StoredBlockBodyIndices},
     };
     use reth_ethereum_primitives::Block;
-    use reth_primitives_traits::SealedBlock;
+    use reth_primitives_traits::{SealedBlock, StorageEntry};
     use reth_provider::providers::StaticFileWriter;
     use reth_testing_utils::generators::{
         self, random_block_range, random_contract_account_range, BlockRangeParams,
@@ -444,7 +444,7 @@ mod tests {
 
                             for _ in 0..2 {
                                 let new_entry = StorageEntry {
-                                    key: keccak256([rng.random::<u8>()]),
+                                    key: keccak256([rng.random::<u8>()]).into(),
                                     value: U256::from(rng.random::<u8>() % 30 + 1),
                                 };
                                 self.insert_storage_entry(
@@ -467,7 +467,7 @@ mod tests {
                             tx,
                             (block_number, Address::random()).into(),
                             StorageEntry {
-                                key: keccak256("mining"),
+                                key: keccak256("mining").into(),
                                 value: U256::from(rng.random::<u32>()),
                             },
                             progress.number == stage_progress,
@@ -532,12 +532,12 @@ mod tests {
                     let mut expected = 0;
 
                     while let Some((address, entry)) = storage_cursor.next()? {
-                        let key = keccak256(entry.key);
+                        let key = keccak256(B256::from(entry.key));
                         let got =
                             hashed_storage_cursor.seek_by_key_subkey(keccak256(address), key)?;
                         assert_eq!(
                             got,
-                            Some(StorageEntry { key, ..entry }),
+                            Some(HashedStorageEntry { key, value: entry.value }),
                             "{expected}: {address:?}"
                         );
                         expected += 1;
@@ -571,7 +571,10 @@ mod tests {
 
             if hash {
                 let hashed_address = keccak256(bn_address.address());
-                let hashed_entry = StorageEntry { key: keccak256(entry.key), value: entry.value };
+                let hashed_entry = HashedStorageEntry {
+                    key: keccak256(B256::from(entry.key)),
+                    value: entry.value,
+                };
 
                 if let Some(e) = tx
                     .cursor_dup_write::<tables::HashedStorages>()?

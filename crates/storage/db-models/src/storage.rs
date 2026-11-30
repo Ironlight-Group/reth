@@ -1,24 +1,24 @@
-use alloy_primitives::{Address, B256, U256};
-use reth_primitives_traits::ValueWithSubKey;
+use alloy_primitives::U256;
+use reth_primitives_traits::{AccountKey, ValueWithSubKey, WordIndex};
 
 /// Storage entry as it is saved in the static files.
 ///
-/// [`B256`] is the subkey.
+/// [`WordIndex`] is the subkey.
 #[derive(Debug, Default, Copy, Clone, Eq, PartialEq)]
 #[cfg_attr(any(test, feature = "arbitrary"), derive(arbitrary::Arbitrary))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(any(test, feature = "reth-codec"), reth_codecs::add_arbitrary_tests(compact))]
 pub struct StorageBeforeTx {
-    /// Address for the storage entry. Acts as `DupSort::SubKey` in static files.
-    pub address: Address,
-    /// Storage key.
-    pub key: B256,
+    /// Account that owns the storage entry. Acts as `DupSort::SubKey` in static files.
+    pub address: AccountKey,
+    /// Word index within the account.
+    pub key: WordIndex,
     /// Value on storage key.
     pub value: U256,
 }
 
 impl ValueWithSubKey for StorageBeforeTx {
-    type SubKey = B256;
+    type SubKey = WordIndex;
 
     fn get_subkey(&self) -> Self::SubKey {
         self.key
@@ -35,13 +35,13 @@ impl reth_codecs::Compact for StorageBeforeTx {
         B: bytes::BufMut + AsMut<[u8]>,
     {
         buf.put_slice(self.address.as_slice());
-        buf.put_slice(&self.key[..]);
+        buf.put_slice(&self.key.to_be_bytes::<32>());
         self.value.to_compact(buf) + 52
     }
 
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
-        let address = Address::from_slice(&buf[..20]);
-        let key = B256::from_slice(&buf[20..52]);
+        let address = AccountKey::from_slice(&buf[..20]);
+        let key = WordIndex::from_be_slice(&buf[20..52]);
         let (value, out) = U256::from_compact(&buf[52..], len - 52);
         (Self { address, key, value }, out)
     }

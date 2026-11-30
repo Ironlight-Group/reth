@@ -120,19 +120,18 @@ async fn my_exex<Node: FullNodeComponents>(
                         let execution_outcome = new.execution_outcome();
 
                         for (address, senders) in subscriptions.iter_mut() {
-                            for change in &execution_outcome.bundle.state {
-                                if change.0 == address {
-                                    for (key, slot) in &change.1.storage {
-                                        let diff = StorageDiff {
-                                            address: *change.0,
-                                            key: *key,
-                                            old_value: slot.original_value(),
-                                            new_value: slot.present_value(),
-                                        };
-                                        // Send diff to all the active subscribers
-                                        senders.retain(|sender| sender.send(diff).is_ok());
-                                    }
-                                }
+                            let Some(words) = execution_outcome.bundle.storage.get(address) else {
+                                continue
+                            };
+                            for (key, slot) in words {
+                                let diff = StorageDiff {
+                                    address: *address,
+                                    key: *key,
+                                    old_value: slot.original_value(),
+                                    new_value: slot.present_value(),
+                                };
+                                // Send diff to all the active subscribers
+                                senders.retain(|sender| sender.send(diff).is_ok());
                             }
                         }
                     }

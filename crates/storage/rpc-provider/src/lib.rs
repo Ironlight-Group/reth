@@ -27,7 +27,7 @@
 use alloy_consensus::{constants::KECCAK_EMPTY, transaction::TransactionMeta, BlockHeader};
 use alloy_eips::BlockHashOrNumber;
 use alloy_network::{primitives::HeaderResponse, BlockResponse};
-use alloy_primitives::{Address, BlockHash, BlockNumber, StorageKey, TxHash, TxNumber, B256, U256};
+use alloy_primitives::{Address, BlockHash, BlockNumber, TxHash, TxNumber, B256, U256};
 use alloy_provider::{ext::DebugApi, network::Network, Provider};
 use alloy_rpc_types::BlockId;
 use alloy_rpc_types_engine::ForkchoiceState;
@@ -44,7 +44,9 @@ use reth_execution_types::RecoveredBlockAndExecutionOutput;
 use reth_node_types::{
     Block, BlockBody, BlockTy, HeaderTy, NodeTypes, PrimitivesTy, ReceiptTy, TxTy,
 };
-use reth_primitives_traits::{Account, Bytecode, RecoveredBlock, SealedHeader};
+use reth_primitives_traits::{
+    Account, AccountKey, Bytecode, RecoveredBlock, SealedHeader, WordIndex,
+};
 use reth_provider::{
     AccountReader, BlockHashReader, BlockIdReader, BlockNumReader, BlockReader, BytecodeReader,
     CanonChainTracker, CanonStateNotification, CanonStateNotifications, CanonStateSubscriptions,
@@ -1101,13 +1103,13 @@ where
 {
     fn storage(
         &self,
-        address: Address,
-        storage_key: StorageKey,
+        address: AccountKey,
+        storage_key: WordIndex,
     ) -> Result<Option<U256>, ProviderError> {
         self.block_on_async(async {
             Ok(Some(
                 self.provider
-                    .get_storage_at(address, storage_key.into())
+                    .get_storage_at(address, storage_key)
                     .block_id(self.block_id)
                     .await
                     .map_err(ProviderError::other)?,
@@ -1233,8 +1235,8 @@ where
 {
     fn plain_state_storages(
         &self,
-        addresses_with_keys: impl IntoIterator<Item = (Address, impl IntoIterator<Item = StorageKey>)>,
-    ) -> Result<Vec<(Address, Vec<reth_primitives_traits::StorageEntry>)>, ProviderError> {
+        addresses_with_keys: impl IntoIterator<Item = (AccountKey, impl IntoIterator<Item = WordIndex>)>,
+    ) -> Result<Vec<(AccountKey, Vec<reth_primitives_traits::StorageEntry>)>, ProviderError> {
         let mut results = Vec::new();
 
         for (address, keys) in addresses_with_keys {
@@ -1252,14 +1254,14 @@ where
     fn changed_storages_with_range(
         &self,
         _range: RangeInclusive<BlockNumber>,
-    ) -> Result<BTreeMap<Address, std::collections::BTreeSet<StorageKey>>, ProviderError> {
+    ) -> Result<BTreeMap<AccountKey, std::collections::BTreeSet<WordIndex>>, ProviderError> {
         Ok(BTreeMap::new())
     }
 
     fn changed_storages_and_blocks_with_range(
         &self,
         _range: RangeInclusive<BlockNumber>,
-    ) -> Result<BTreeMap<(Address, StorageKey), Vec<u64>>, ProviderError> {
+    ) -> Result<BTreeMap<(AccountKey, WordIndex), Vec<u64>>, ProviderError> {
         Ok(BTreeMap::new())
     }
 }
@@ -1350,14 +1352,10 @@ where
         &self,
         bundle_state: &reth_trie::bundle_state::BundleState,
     ) -> ProviderResult<HashedPostState> {
-        if bundle_state
-            .state()
-            .values()
-            .any(|account| account.was_destroyed() && account.original_info.is_some())
-        {
-            return Err(ProviderError::UnsupportedProvider)
-        }
-        Ok(HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle_state.state()))
+        Ok(HashedPostState::from_bundle_state::<KeccakKeyHasher>(
+            bundle_state.state(),
+            &bundle_state.storage,
+        ))
     }
 }
 

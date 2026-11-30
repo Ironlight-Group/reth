@@ -1,9 +1,9 @@
-use alloy_primitives::{Address, BlockNumber, B256};
+use alloy_primitives::{Address, BlockNumber};
 use auto_impl::auto_impl;
 use core::ops::{RangeBounds, RangeInclusive};
 use reth_db_api::models::BlockNumberAddress;
 use reth_db_models::AccountBeforeTx;
-use reth_primitives_traits::StorageEntry;
+use reth_primitives_traits::{AccountKey, StorageEntry, WordIndex};
 use reth_storage_errors::provider::ProviderResult;
 
 /// Location of a historical account or storage value.
@@ -33,8 +33,8 @@ pub trait HistoryReader: Send {
     /// Looks up a storage slot's historical storage location.
     fn storage_history_info(
         &self,
-        address: Address,
-        storage_key: B256,
+        address: AccountKey,
+        storage_key: WordIndex,
         block_number: BlockNumber,
         lowest_available_block_number: Option<BlockNumber>,
     ) -> ProviderResult<HistoryInfo>;
@@ -84,7 +84,9 @@ pub trait HistoryWriter: Send {
     /// Insert storage change index to database. Used inside `StorageHistoryIndex` stage
     fn insert_storage_history_index(
         &self,
-        storage_transitions: impl IntoIterator<Item = ((Address, B256), impl IntoIterator<Item = u64>)>,
+        storage_transitions: impl IntoIterator<
+            Item = ((AccountKey, WordIndex), impl IntoIterator<Item = u64>),
+        >,
     ) -> ProviderResult<()>;
 
     /// Read account/storage changesets and update account/storage history indices.

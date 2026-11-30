@@ -3,10 +3,10 @@ use alloc::{vec, vec::Vec};
 use alloy_eips::eip7685::Requests;
 use alloy_primitives::{
     logs_bloom,
-    map::{AddressMap, B256Map, HashMap},
+    map::{AddressMap, HashMap},
     Address, BlockNumber, Bloom, Log, B256, U256,
 };
-use evm2::evm::AccountInfo;
+use evm2::{evm::AccountInfo, AccountKey, WordIndex, WordIndexMap};
 use reth_primitives_traits::{Account, Bytecode, Receipt, StorageEntry};
 use reth_trie_common::{
     bundle_state::{BundleAccount, BundleState},
@@ -14,7 +14,8 @@ use reth_trie_common::{
 };
 
 /// Type used to initialize bundle state.
-pub type BundleStateInit = AddressMap<(Option<Account>, Option<Account>, B256Map<(U256, U256)>)>;
+pub type BundleStateInit =
+    AddressMap<(Option<Account>, Option<Account>, WordIndexMap<(U256, U256)>)>;
 
 /// Types used inside `RevertsInit` to initialize reverts.
 pub type AccountRevertInit = (Option<Option<Account>>, Vec<StorageEntry>);
@@ -106,24 +107,35 @@ impl<T> ExecutionOutcome<T> {
         reverts.sort_unstable_by_key(|a| a.0);
 
         // initialize bundle
+        let mut storage = Vec::with_capacity(state_init.len());
+        let state = state_init
+            .into_iter()
+            .map(|(address, (original, present, words))| {
+                if !words.is_empty() {
+                    storage.push((address, words));
+                }
+                (address, original.map(Into::into), present.map(Into::into))
+            })
+            .collect::<Vec<_>>();
         let bundle = BundleState::new(
-            state_init.into_iter().map(|(address, (original, present, storage))| {
-                (
-                    address,
-                    original.map(Into::into),
-                    present.map(Into::into),
-                    storage.into_iter().map(|(k, s)| (k.into(), s)).collect(),
-                )
-            }),
+            state,
+            storage,
             reverts.into_iter().map(|(_, reverts)| {
                 // does not need to be sorted, it is done when taking reverts.
-                reverts.into_iter().map(|(address, (original, storage))| {
-                    (
-                        address,
-                        original.map(|i| i.map(Into::into)),
-                        storage.into_iter().map(|entry| (entry.key.into(), entry.value)),
-                    )
-                })
+                let mut storage = Vec::with_capacity(reverts.len());
+                let accounts = reverts
+                    .into_iter()
+                    .map(|(address, (original, words))| {
+                        if !words.is_empty() {
+                            storage.push((
+                                address,
+                                words.into_iter().map(|entry| (entry.key, entry.value)),
+                            ));
+                        }
+                        (address, original.map(|i| i.map(Into::into)))
+                    })
+                    .collect::<Vec<_>>();
+                (accounts, storage)
             }),
             contracts_init.into_iter().map(|(code_hash, bytecode)| (code_hash, bytecode.0)),
         );
@@ -195,11 +207,9 @@ impl<T> ExecutionOutcome<T> {
         self.bundle.account(address)
     }
 
-    /// Get storage if value is known.
-    ///
-    /// This means that depending on status we can potentially return `U256::ZERO`.
-    pub fn storage(&self, address: &Address, storage_key: U256) -> Option<U256> {
-        self.bundle.storage(address, storage_key)
+    /// Returns the value of a storage word if the bundle holds it.
+    pub fn storage(&self, account: &AccountKey, word: WordIndex) -> Option<U256> {
+        self.bundle.storage(account, &word)
     }
 
     /// Return bytecode if known.
@@ -210,7 +220,7 @@ impl<T> ExecutionOutcome<T> {
     /// Returns [`HashedPostState`] for this execution outcome.
     /// See [`HashedPostState::from_bundle_state`] for more info.
     pub fn hash_state_slow<KH: KeyHasher>(&self) -> HashedPostState {
-        HashedPostState::from_bundle_state::<KH>(&self.bundle.state)
+        HashedPostState::from_bundle_state::<KH>(&self.bundle.state, &self.bundle.storage)
     }
 
     /// Transform block number to the index of block.
@@ -573,8 +583,9 @@ mod tests {
     fn test_initialization() {
         // Create a new BundleState object with initial data
         let bundle = BundleState::new(
-            vec![(Address::repeat_byte(2), None, Some(AccountInfo::default()), HashMap::default())],
-            vec![vec![(Address::repeat_byte(2), None, vec![])]],
+            vec![(Address::repeat_byte(2), None, Some(AccountInfo::default()))],
+            Vec::<(Address, Vec<_>)>::new(),
+            vec![(vec![(Address::repeat_byte(2), None)], Vec::<(Address, Vec<_>)>::new())],
             vec![],
         );
 
@@ -610,7 +621,7 @@ mod tests {
         // Create a BundleStateInit object and insert initial data
         let mut state_init: BundleStateInit = AddressMap::default();
         state_init
-            .insert(Address::repeat_byte(2), (None, Some(Account::default()), B256Map::default()));
+            .insert(Address::repeat_byte(2), (None, Some(Account::default()), Default::default()));
 
         // Create an AddressMap for account reverts and insert initial data
         let mut revert_inner: AddressMap<AccountRevertInit> = AddressMap::default();
@@ -957,7 +968,6 @@ mod tests {
             address1,
             BundleAccount {
                 info: Some(account_info1),
-                storage: Default::default(),
                 original_info: Default::default(),
                 status: Default::default(),
             },
@@ -966,7 +976,6 @@ mod tests {
             address2,
             BundleAccount {
                 info: Some(account_info2),
-                storage: Default::default(),
                 original_info: Default::default(),
                 status: Default::default(),
             },
@@ -977,7 +986,6 @@ mod tests {
             address3,
             BundleAccount {
                 info: None,
-                storage: Default::default(),
                 original_info: Default::default(),
                 status: Default::default(),
             },

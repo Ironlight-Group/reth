@@ -990,7 +990,7 @@ mod tests {
             }
             let bundled = reth_trie_common::HashedPostState::from_bundle_state::<
                 reth_trie_common::KeccakKeyHasher,
-            >(&output.state.state);
+            >(&output.state.state, &output.state.storage);
             assert_eq!(streamed.into_sorted(), bundled.into_sorted());
             output
         };

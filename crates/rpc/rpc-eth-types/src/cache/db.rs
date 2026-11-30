@@ -168,7 +168,12 @@ pub fn apply_state_overrides_with_state<DB: DynDatabase>(
                 if let Some(changes) = changes.as_mut() {
                     let original =
                         db.get_storage(&address, &key).map_err(StateOverrideError::Database)?;
-                    let Ok(()) = changes.storage(StorageChange { address, key, original, current });
+                    let Ok(()) = changes.storage(StorageChange {
+                        account: address,
+                        word: key,
+                        original,
+                        current,
+                    });
                 }
                 db.insert_account_storage(&address, &key, &current);
             }

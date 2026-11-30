@@ -19,7 +19,7 @@ use reth_db_api::{
     cursor::{DbCursorRO, DbCursorRW, DbDupCursorRO, DbDupCursorRW},
     transaction::{DbTx, DbTxMut},
 };
-use reth_primitives_traits::{Account, StorageEntry};
+use reth_primitives_traits::{Account, HashedStorageEntry};
 use reth_provider::{
     providers::ProviderNodeTypes, test_utils::create_test_provider_factory, DatabaseProviderRW,
     StorageTrieWriter, TrieWriter,
@@ -58,7 +58,7 @@ fn insert_storage(tx: &impl DbTxMut, hashed_address: B256, storage: &BTreeMap<B2
     for (k, v) in storage {
         tx.put::<tables::HashedStorages>(
             hashed_address,
-            StorageEntry { key: keccak256(k), value: *v },
+            HashedStorageEntry { key: keccak256(k), value: *v },
         )
         .unwrap();
     }
@@ -74,7 +74,7 @@ fn incremental_vs_full_root(inputs: &[&str], modified: &str) {
     let data = inputs.iter().map(|x| B256::from_str(x).unwrap());
     let value = U256::ZERO;
     for key in data {
-        hashed_storage_cursor.upsert(hashed_address, &StorageEntry { key, value }).unwrap();
+        hashed_storage_cursor.upsert(hashed_address, &HashedStorageEntry { key, value }).unwrap();
     }
 
     reth_trie_db::with_adapter!(tx, |A| {
@@ -92,7 +92,7 @@ fn incremental_vs_full_root(inputs: &[&str], modified: &str) {
             hashed_storage_cursor.delete_current().unwrap();
         }
         hashed_storage_cursor
-            .upsert(hashed_address, &StorageEntry { key: modified_key, value })
+            .upsert(hashed_address, &HashedStorageEntry { key: modified_key, value })
             .unwrap();
 
         // 2. Calculate full merkle root
@@ -143,7 +143,7 @@ fn arbitrary_storage_root() {
         for (key, value) in &storage {
             tx.tx_ref().put::<tables::HashedStorages>(
                 hashed_address,
-                StorageEntry { key: keccak256(key), value: *value },
+                HashedStorageEntry { key: keccak256(key), value: *value },
             )
             .unwrap();
         }
@@ -237,7 +237,7 @@ fn cleared_storage_emits_node_removals() {
         tx.tx_ref()
             .put::<tables::HashedStorages>(
                 hashed_address,
-                StorageEntry { key: hashed_slot, value: U256::ONE },
+                HashedStorageEntry { key: hashed_slot, value: U256::ONE },
             )
             .unwrap();
     }
@@ -293,7 +293,7 @@ fn destroyed_account_storage_emits_node_removals() {
         tx.tx_ref()
             .put::<tables::HashedStorages>(
                 hashed_address,
-                StorageEntry { key: B256::new(hashed_slot), value: U256::ONE },
+                HashedStorageEntry { key: B256::new(hashed_slot), value: U256::ONE },
             )
             .unwrap();
     }
@@ -492,7 +492,9 @@ fn storage_root_regression() {
     let mut hashed_storage_cursor =
         tx.tx_ref().cursor_dup_write::<tables::HashedStorages>().unwrap();
     for (hashed_slot, value) in storage.clone() {
-        hashed_storage_cursor.upsert(key3, &StorageEntry { key: hashed_slot, value }).unwrap();
+        hashed_storage_cursor
+            .upsert(key3, &HashedStorageEntry { key: hashed_slot, value })
+            .unwrap();
     }
     tx.commit().unwrap();
     let tx = factory.provider_rw().unwrap();
@@ -562,7 +564,9 @@ fn account_and_storage_trie() {
         {
             hashed_storage_cursor.delete_current().unwrap();
         }
-        hashed_storage_cursor.upsert(key3, &StorageEntry { key: hashed_slot, value }).unwrap();
+        hashed_storage_cursor
+            .upsert(key3, &HashedStorageEntry { key: hashed_slot, value })
+            .unwrap();
     }
     let account3_storage_root = reth_trie_db::with_adapter!(tx, |A| {
         DbStorageRoot::<_, A>::from_tx(tx.tx_ref(), address3).root().unwrap()
@@ -907,7 +911,7 @@ fn extension_node_storage_trie<N: ProviderNodeTypes>(
         hex!("3100000000000000000000000000000000000000000000000000000000000000"),
     ] {
         hashed_storage
-            .upsert(hashed_address, &StorageEntry { key: B256::new(key), value })
+            .upsert(hashed_address, &HashedStorageEntry { key: B256::new(key), value })
             .unwrap();
         hb.add_leaf(Nibbles::unpack(key), &alloy_rlp::encode_fixed_size(&value));
     }

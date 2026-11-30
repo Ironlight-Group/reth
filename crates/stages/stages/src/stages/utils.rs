@@ -1,7 +1,7 @@
 //! Utils for `stages`.
 use alloy_primitives::{
     map::{AddressMap, HashMap},
-    Address, BlockNumber, TxNumber, B256,
+    Address, BlockNumber, TxNumber,
 };
 use reth_config::config::EtlConfig;
 use reth_db_api::{
@@ -15,7 +15,7 @@ use reth_db_api::{
     BlockNumberList,
 };
 use reth_etl::Collector;
-use reth_primitives_traits::NodePrimitives;
+use reth_primitives_traits::{AccountKey, NodePrimitives, WordIndex};
 use reth_provider::{
     providers::StaticFileProvider, to_range, BlockReader, DBProvider, EitherWriter, ProviderError,
     StaticFileProviderFactory,
@@ -445,7 +445,7 @@ where
 /// indices to disk when reaching a shard's max length (`NUM_OF_INDICES_IN_SHARD`) or when the
 /// (address, `storage_key`) pair changes, ensuring the last previous shard is stored.
 ///
-/// Uses `Option<(Address, B256)>` instead of default values as the sentinel to avoid
+/// Uses `Option<(AccountKey, WordIndex)>` instead of default values as the sentinel to avoid
 /// incorrectly treating `(Address::ZERO, B256::ZERO)` as "no previous key".
 pub(crate) fn load_storage_history<N, CURSOR>(
     mut collector: Collector<StorageShardedKey, BlockNumberList>,
@@ -457,7 +457,7 @@ where
     CURSOR: DbCursorRW<reth_db_api::tables::StoragesHistory>
         + DbCursorRO<reth_db_api::tables::StoragesHistory>,
 {
-    let mut current_key: Option<(Address, B256)> = None;
+    let mut current_key: Option<(AccountKey, WordIndex)> = None;
     // Accumulator for block numbers where the current (address, storage_key) changed.
     let mut current_list = Vec::<u64>::new();
 
@@ -528,8 +528,8 @@ where
 /// (possibly partial) shard for continued accumulation. This avoids writing a shard
 /// that may need to be updated when more indices arrive.
 fn flush_storage_history_shards_partial<N, CURSOR>(
-    address: Address,
-    storage_key: B256,
+    address: AccountKey,
+    storage_key: WordIndex,
     list: &mut Vec<u64>,
     append_only: bool,
     writer: &mut EitherWriter<'_, CURSOR, N>,
@@ -586,8 +586,8 @@ where
 /// `seek_exact(address, storage_key, u64::MAX)` to find the last shard during incremental
 /// sync for merging with new indices.
 fn flush_storage_history_shards<N, CURSOR>(
-    address: Address,
-    storage_key: B256,
+    address: AccountKey,
+    storage_key: WordIndex,
     list: &mut Vec<u64>,
     append_only: bool,
     writer: &mut EitherWriter<'_, CURSOR, N>,

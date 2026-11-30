@@ -104,6 +104,20 @@ impl Decode for B256 {
     }
 }
 
+impl Encode for U256 {
+    type Encoded = [u8; 32];
+
+    fn encode(self) -> Self::Encoded {
+        self.to_be_bytes()
+    }
+}
+
+impl Decode for U256 {
+    fn decode(value: &[u8]) -> Result<Self, DatabaseError> {
+        Ok(Self::from_be_bytes::<32>(value.try_into().map_err(|_| DatabaseError::Decode)?))
+    }
+}
+
 impl Encode for String {
     type Encoded = Vec<u8>;
 

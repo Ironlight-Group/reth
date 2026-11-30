@@ -359,8 +359,10 @@ async fn run_pipeline_forward_and_unwind(
         let gas_used = output.gas_used;
 
         // Convert bundle state to hashed post state and compute state root
-        let hashed_state =
-            HashedPostState::from_bundle_state::<KeccakKeyHasher>(output.state.state());
+        let hashed_state = HashedPostState::from_bundle_state::<KeccakKeyHasher>(
+            output.state.state(),
+            &output.state.storage,
+        );
         type TestStateRoot<'a, TX, A> = StateRoot<
             reth_trie_db::DatabaseTrieCursorFactory<&'a TX, A>,
             reth_trie_db::DatabaseHashedCursorFactory<&'a TX>,
@@ -480,7 +482,7 @@ async fn run_pipeline_forward_and_unwind(
         // Verify the counter contract's storage was updated
         // After num_blocks blocks with 1 increment each, slot 0 should be num_blocks
         let state = provider.latest();
-        let counter_storage = state.storage(CONTRACT_ADDRESS, B256::ZERO)?;
+        let counter_storage = state.storage(CONTRACT_ADDRESS, U256::ZERO)?;
         assert_eq!(
             counter_storage,
             Some(U256::from(num_blocks)),
@@ -510,7 +512,7 @@ async fn run_pipeline_forward_and_unwind(
         );
         // Latest state is plain and only the Execution unwind reverts it.
         assert_eq!(
-            provider.latest().storage(CONTRACT_ADDRESS, B256::ZERO)?,
+            provider.latest().storage(CONTRACT_ADDRESS, U256::ZERO)?,
             Some(U256::from(num_blocks))
         );
         drop(provider);
@@ -571,7 +573,7 @@ async fn run_pipeline_forward_and_unwind(
         }
 
         let state = provider.latest();
-        let counter_storage = state.storage(CONTRACT_ADDRESS, B256::ZERO)?;
+        let counter_storage = state.storage(CONTRACT_ADDRESS, U256::ZERO)?;
         assert_eq!(
             counter_storage,
             Some(U256::from(unwind_target)),
@@ -645,7 +647,7 @@ async fn run_pipeline_forward_and_unwind(
         }
 
         let state = provider.latest();
-        let counter_storage = state.storage(CONTRACT_ADDRESS, B256::ZERO)?;
+        let counter_storage = state.storage(CONTRACT_ADDRESS, U256::ZERO)?;
         assert_eq!(
             counter_storage,
             Some(U256::from(num_blocks)),
@@ -660,7 +662,7 @@ async fn run_pipeline_forward_and_unwind(
         pipeline_provider_factory = reopen_provider_factory(pipeline_provider_factory).await?;
         assert_eq!(pipeline_provider_factory.check_consistency()?, (None, None));
         assert_eq!(
-            pipeline_provider_factory.provider()?.latest().storage(CONTRACT_ADDRESS, B256::ZERO)?,
+            pipeline_provider_factory.provider()?.latest().storage(CONTRACT_ADDRESS, U256::ZERO)?,
             Some(U256::from(num_blocks))
         );
     }

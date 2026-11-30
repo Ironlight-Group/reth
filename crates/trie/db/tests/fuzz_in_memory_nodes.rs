@@ -3,7 +3,7 @@
 use alloy_primitives::{B256, U256};
 use proptest::prelude::*;
 use reth_db::{cursor::DbCursorRW, tables, transaction::DbTxMut};
-use reth_primitives_traits::{Account, StorageEntry};
+use reth_primitives_traits::{Account, HashedStorageEntry};
 use reth_provider::test_utils::create_test_provider_factory;
 use reth_storage_api::StorageSettingsCache;
 use reth_trie::{
@@ -99,7 +99,7 @@ fn fuzz_in_memory_storage_nodes() {
         // Insert init state into database
         for (hashed_slot, value) in init_storage.clone() {
             hashed_storage_cursor
-                .upsert(hashed_address, &StorageEntry { key: hashed_slot, value })
+                .upsert(hashed_address, &HashedStorageEntry { key: hashed_slot, value })
                 .unwrap();
         }
 
@@ -114,7 +114,7 @@ fn fuzz_in_memory_storage_nodes() {
                 let mut hashed_storage = HashedStorage::default();
                 for (hashed_slot, value) in storage_update.clone() {
                     hashed_storage_cursor
-                        .upsert(hashed_address, &StorageEntry { key: hashed_slot, value })
+                        .upsert(hashed_address, &HashedStorageEntry { key: hashed_slot, value })
                         .unwrap();
                     hashed_storage.storage.insert(hashed_slot, value);
                 }
