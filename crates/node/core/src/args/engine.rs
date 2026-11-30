@@ -58,6 +58,7 @@ pub struct DefaultEngineValues {
     share_execution_cache_with_payload_builder: bool,
     share_sparse_trie_with_payload_builder: bool,
     suppress_persistence_during_build: bool,
+    persist_finalized_only: bool,
     bal_parallel_execution_disabled: bool,
     bal_parallel_state_root_disabled: bool,
 }
@@ -250,6 +251,12 @@ impl DefaultEngineValues {
         self
     }
 
+    /// Set whether persistence is capped at the finalized block by default
+    pub const fn with_persist_finalized_only(mut self, v: bool) -> Self {
+        self.persist_finalized_only = v;
+        self
+    }
+
     /// Set whether to disable BAL-based parallel execution by default
     pub const fn with_bal_parallel_execution_disabled(mut self, v: bool) -> Self {
         self.bal_parallel_execution_disabled = v;
@@ -295,6 +302,7 @@ impl Default for DefaultEngineValues {
             share_execution_cache_with_payload_builder: false,
             share_sparse_trie_with_payload_builder: false,
             suppress_persistence_during_build: false,
+            persist_finalized_only: false,
             bal_parallel_execution_disabled: false,
             bal_parallel_state_root_disabled: false,
         }
@@ -556,6 +564,16 @@ pub struct EngineArgs {
     )]
     pub suppress_persistence_during_build: bool,
 
+    /// Persist blocks only up to the finalized block.
+    ///
+    /// When enabled, no block is persisted until a finalized block is known, and persistence
+    /// never passes the finalized block.
+    #[arg(
+        long = "engine.persist-finalized-only",
+        default_value_t = DefaultEngineValues::get_global().persist_finalized_only,
+    )]
+    pub persist_finalized_only: bool,
+
     /// Disable BAL (Block Access List, EIP-7928) based parallel execution.
     #[arg(long = "engine.disable-bal-parallel-execution", default_value_t = DefaultEngineValues::get_global().bal_parallel_execution_disabled)]
     pub bal_parallel_execution_disabled: bool,
@@ -625,6 +643,7 @@ impl Default for EngineArgs {
             share_execution_cache_with_payload_builder,
             share_sparse_trie_with_payload_builder,
             suppress_persistence_during_build,
+            persist_finalized_only,
             bal_parallel_execution_disabled,
             bal_parallel_state_root_disabled,
         } = DefaultEngineValues::get_global().clone();
@@ -661,6 +680,7 @@ impl Default for EngineArgs {
             share_execution_cache_with_payload_builder,
             share_sparse_trie_with_payload_builder,
             suppress_persistence_during_build,
+            persist_finalized_only,
             bal_parallel_execution_disabled,
             bal_parallel_state_root_disabled,
             disable_bal_batch_io: false,
@@ -770,6 +790,7 @@ impl EngineArgs {
                 self.share_sparse_trie_with_payload_builder,
             )
             .with_suppress_persistence_during_build(self.suppress_persistence_during_build)
+            .with_persist_finalized_only(self.persist_finalized_only)
             .without_bal_parallel_execution(self.bal_parallel_execution_disabled)
             .without_bal_parallel_state_root(self.bal_parallel_state_root_disabled)
             .without_bal_batch_io(self.disable_bal_batch_io)
@@ -982,6 +1003,7 @@ mod tests {
             share_execution_cache_with_payload_builder: false,
             share_sparse_trie_with_payload_builder: false,
             suppress_persistence_during_build: false,
+            persist_finalized_only: false,
             bal_parallel_execution_disabled: true,
             bal_parallel_state_root_disabled: true,
             disable_bal_batch_io: true,
@@ -1235,5 +1257,18 @@ mod tests {
         .args;
         assert!(args.share_sparse_trie_with_payload_builder);
         assert!(args.tree_config().share_sparse_trie_with_payload_builder());
+    }
+
+    #[test]
+    fn test_parse_persist_finalized_only_flag() {
+        let args = CommandParser::<EngineArgs>::parse_from(["reth"]).args;
+        assert!(!args.persist_finalized_only);
+        assert!(!args.tree_config().persist_finalized_only());
+
+        let args =
+            CommandParser::<EngineArgs>::parse_from(["reth", "--engine.persist-finalized-only"])
+                .args;
+        assert!(args.persist_finalized_only);
+        assert!(args.tree_config().persist_finalized_only());
     }
 }

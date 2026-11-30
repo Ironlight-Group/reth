@@ -265,9 +265,17 @@ where
         if !self.config.persist_finalized_only() {
             return target
         }
-        let finalized =
-            self.canonical_in_memory_state.get_finalized_num_hash().map_or(0, |f| f.number);
-        target.min(finalized)
+        let Some(finalized) = self.canonical_in_memory_state.get_finalized_num_hash() else {
+            if target > 0 {
+                debug!(
+                    target: "engine::tree",
+                    target_block = target,
+                    "Persistence withheld: persist_finalized_only is set and no block is finalized"
+                );
+            }
+            return 0
+        };
+        target.min(finalized.number)
     }
 
     /// Returns the blocks and frontiers for the next persistence cycle, if one should start.
