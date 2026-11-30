@@ -3698,7 +3698,7 @@ dependencies = [
 [[package]]
 name = "evm2"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "alloy-consensus",
  "alloy-eip7928",
@@ -3739,7 +3739,7 @@ dependencies = [
 [[package]]
 name = "evm2-inspectors"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "alloy-consensus",
  "alloy-eip2930",
@@ -3762,7 +3762,7 @@ dependencies = [
 [[package]]
 name = "evm2-jit"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "evm2",
  "evm2-jit-backend",
@@ -3777,7 +3777,7 @@ dependencies = [
 [[package]]
 name = "evm2-jit-backend"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "eyre",
  "ruint",
@@ -3786,12 +3786,12 @@ dependencies = [
 [[package]]
 name = "evm2-jit-build"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 
 [[package]]
 name = "evm2-jit-builtins"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "alloy-primitives",
  "evm2",
@@ -3804,7 +3804,7 @@ dependencies = [
 [[package]]
 name = "evm2-jit-codegen"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "alloy-primitives",
  "bitflags 2.13.2",
@@ -3827,7 +3827,7 @@ dependencies = [
 [[package]]
 name = "evm2-jit-context"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "alloy-primitives",
  "evm2",
@@ -3837,7 +3837,7 @@ dependencies = [
 [[package]]
 name = "evm2-jit-llvm"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "alloy-primitives",
  "cc",
@@ -3850,7 +3850,7 @@ dependencies = [
 [[package]]
 name = "evm2-jit-runtime"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "alloy-primitives",
  "crossbeam-channel",
@@ -3876,7 +3876,7 @@ dependencies = [
 [[package]]
 name = "evm2-macros"
 version = "0.1.0"
-source = "git+https://github.com/DaniPopes/evm2?rev=e681662b6d9ec59edafd112f7c8d64f49f1e6dd1#e681662b6d9ec59edafd112f7c8d64f49f1e6dd1"
+source = "git+https://github.com/Ironlight-Group/evm2?rev=cc1ca9be38a2a99e4be07e86b48dbf3d334ef536#cc1ca9be38a2a99e4be07e86b48dbf3d334ef536"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8143,7 +8143,7 @@ dependencies = [
 [[package]]
 name = "reth-codecs"
 version = "0.8.2"
-source = "git+https://github.com/paradigmxyz/reth-core?rev=5dabd396f4b041b0bde4104e449bbaa39ff1d99e#5dabd396f4b041b0bde4104e449bbaa39ff1d99e"
+source = "git+https://github.com/Ironlight-Group/reth-core?rev=c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86#c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86"
 dependencies = [
  "alloy-consensus",
  "alloy-eips",
@@ -8162,7 +8162,7 @@ dependencies = [
 [[package]]
 name = "reth-codecs-derive"
 version = "0.8.2"
-source = "git+https://github.com/paradigmxyz/reth-core?rev=5dabd396f4b041b0bde4104e449bbaa39ff1d99e#5dabd396f4b041b0bde4104e449bbaa39ff1d99e"
+source = "git+https://github.com/Ironlight-Group/reth-core?rev=c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86#c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9939,7 +9939,7 @@ dependencies = [
 [[package]]
 name = "reth-primitives-traits"
 version = "0.8.2"
-source = "git+https://github.com/paradigmxyz/reth-core?rev=5dabd396f4b041b0bde4104e449bbaa39ff1d99e#5dabd396f4b041b0bde4104e449bbaa39ff1d99e"
+source = "git+https://github.com/Ironlight-Group/reth-core?rev=c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86#c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86"
 dependencies = [
  "alloy-consensus",
  "alloy-eip7928",
@@ -10447,7 +10447,7 @@ dependencies = [
 [[package]]
 name = "reth-rpc-traits"
 version = "0.8.2"
-source = "git+https://github.com/paradigmxyz/reth-core?rev=5dabd396f4b041b0bde4104e449bbaa39ff1d99e#5dabd396f4b041b0bde4104e449bbaa39ff1d99e"
+source = "git+https://github.com/Ironlight-Group/reth-core?rev=c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86#c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86"
 dependencies = [
  "alloy-consensus",
  "alloy-network",
@@ -11035,7 +11035,7 @@ dependencies = [
 [[package]]
 name = "reth-zstd-compressors"
 version = "0.8.2"
-source = "git+https://github.com/paradigmxyz/reth-core?rev=5dabd396f4b041b0bde4104e449bbaa39ff1d99e#5dabd396f4b041b0bde4104e449bbaa39ff1d99e"
+source = "git+https://github.com/Ironlight-Group/reth-core?rev=c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86#c30e6f99c531f5b1e45ecbfd2142d99f4f2b1e86"
 dependencies = [
  "zstd",
 ]
