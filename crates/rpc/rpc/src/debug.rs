@@ -21,8 +21,7 @@ use reth_chainspec::{ChainSpecProvider, EthereumHardforks};
 use reth_engine_primitives::ConsensusEngineEvent;
 use reth_errors::RethError;
 use reth_evm::{
-    execute::{BlockExecutor, BlockTransactionResult, Executor},
-    witness::ExecutionWitnessRecord,
+    execute::{BlockExecutor, BlockTransactionResult},
     BlockExecutionError, ConfigureEvm, DynDatabase, Evm, EvmEnv, EvmEnvFor,
 };
 use reth_primitives_traits::{
@@ -59,6 +58,10 @@ use alloy_rpc_types_trace::geth::{
 use evm2_inspectors::tracing::js::JsInspectorInterrupt;
 #[cfg(feature = "js-tracer")]
 use jiff::fmt::friendly::SpanParser;
+
+/// Why `debug_executionWitness` refuses requests.
+const EXECUTION_WITNESS_UNSUPPORTED: &str =
+    "the chain has no state trie, so execution witnesses are not served";
 
 /// `debug` API implementation.
 ///
@@ -638,69 +641,22 @@ where
             .await
     }
 
-    /// Generates an execution witness for the given block hash. see
-    /// [`Self::debug_execution_witness`] for more info.
+    /// Refuses the request: the chain has no state trie, so there are no trie nodes to witness.
     pub async fn debug_execution_witness_by_block_hash(
         &self,
-        hash: B256,
-        mode: Option<ExecutionWitnessMode>,
+        _hash: B256,
+        _mode: Option<ExecutionWitnessMode>,
     ) -> Result<ExecutionWitness, Eth::Error> {
-        let this = self.clone();
-        let block = this
-            .eth_api()
-            .recovered_block(hash.into())
-            .await?
-            .ok_or(EthApiError::HeaderNotFound(hash.into()))?;
-
-        self.debug_execution_witness_for_block(block, mode.unwrap_or_default()).await
+        Err(EthApiError::Unsupported(EXECUTION_WITNESS_UNSUPPORTED).into())
     }
 
-    /// The `debug_executionWitness` method allows for re-execution of a block with the purpose of
-    /// generating an execution witness. The witness comprises of a map of all hashed trie nodes to
-    /// their preimages that were required during the execution of the block, including during state
-    /// root recomputation.
+    /// Refuses the request: the chain has no state trie, so there are no trie nodes to witness.
     pub async fn debug_execution_witness(
         &self,
-        block_id: BlockId,
-        mode: Option<ExecutionWitnessMode>,
+        _block_id: BlockId,
+        _mode: Option<ExecutionWitnessMode>,
     ) -> Result<ExecutionWitness, Eth::Error> {
-        let this = self.clone();
-        let block = this
-            .eth_api()
-            .recovered_block(block_id)
-            .await?
-            .ok_or(EthApiError::HeaderNotFound(block_id))?;
-
-        self.debug_execution_witness_for_block(block, mode.unwrap_or_default()).await
-    }
-
-    /// Generates an execution witness, using the given recovered block.
-    pub async fn debug_execution_witness_for_block(
-        &self,
-        block: Arc<RecoveredBlock<ProviderBlock<Eth::Provider>>>,
-        mode: ExecutionWitnessMode,
-    ) -> Result<ExecutionWitness, Eth::Error> {
-        let block_number = block.header().number();
-        self.eth_api()
-            .spawn_with_state_at_block(block.parent_hash(), move |eth_api, mut db| {
-                let output = eth_api
-                    .evm_config()
-                    .executor(&mut db)
-                    .execute(&block)
-                    .map_err(|err| EthApiError::Internal(err.into()))?;
-                let codes = ExecutionWitnessRecord::commit_execution(&mut db, &output.state);
-
-                Ok(ExecutionWitnessRecord::new(&db)
-                    .with_canonical_codes(codes)
-                    .into_execution_witness(
-                        &db.db.inner().0 .0,
-                        eth_api.provider(),
-                        block_number,
-                        mode,
-                    )
-                    .map_err(EthApiError::from)?)
-            })
-            .await
+        Err(EthApiError::Unsupported(EXECUTION_WITNESS_UNSUPPORTED).into())
     }
 
     /// Returns account information, including the storage root, after replaying the block through
@@ -1673,19 +1629,15 @@ impl JsTraceInterrupt {
 mod tests {
     use super::*;
     use crate::{eth::helpers::types::EthRpcConverter, EthApi};
-    use alloy_genesis::Genesis;
 
-    use evm2::bytecode::Bytecode;
-    use reth_chainspec::{ChainSpec, ChainSpecBuilder};
+    use reth_chainspec::ChainSpec;
 
-    use reth_db_common::init::init_genesis;
     use reth_evm_ethereum::EthEvmConfig;
     use reth_network_api::noop::NoopNetwork;
 
-    use reth_provider::test_utils::{create_test_provider_factory_with_chain_spec, NoopProvider};
+    use reth_provider::test_utils::NoopProvider;
     use reth_rpc_eth_api::EthApiServer;
     use reth_transaction_pool::test_utils::testing_pool;
-    use reth_trie_common::bundle_state::BundleState;
 
     #[tokio::test]
     async fn trace_call_out_of_range_block_error() {
@@ -1804,41 +1756,5 @@ mod tests {
         assert!(!tracer_interrupt.is_interrupted());
         drop(trace);
         assert!(tracer_interrupt.is_interrupted());
-    }
-
-    #[test]
-    fn witness_preserves_parent_code_reads() {
-        let factory = create_test_provider_factory_with_chain_spec(Arc::new(
-            ChainSpecBuilder::mainnet().genesis(Genesis::default()).build(),
-        ));
-        init_genesis(&factory).unwrap();
-        let provider = factory.latest().unwrap();
-        let mut state = evm2::evm::CacheDB::<evm2::evm::EmptyDB>::default();
-
-        let read_code = Bytecode::new_raw(alloy_primitives::bytes!("600100"));
-        let created_code = Bytecode::new_raw(alloy_primitives::bytes!("600200"));
-        state.cache.contracts.insert(read_code.hash_slow(), read_code.clone());
-        let mut output = BundleState::default();
-        // Recreating code already read from parent state must not remove it from the witness.
-        output.contracts.insert(read_code.hash_slow(), read_code.clone());
-        output.contracts.insert(created_code.hash_slow(), created_code.clone());
-        let codes = ExecutionWitnessRecord::commit_execution(&mut state, &output);
-
-        for mode in [ExecutionWitnessMode::Legacy, ExecutionWitnessMode::Canonical] {
-            let witness = ExecutionWitnessRecord::new(&state)
-                .with_canonical_codes(codes.clone())
-                .into_execution_witness_without_headers(&provider, mode)
-                .unwrap();
-            // Canonical mode needs only parent code; legacy also includes execution output.
-            let mut expected_codes = vec![read_code.original_bytes()];
-            if !mode.is_canonical() {
-                expected_codes.push(created_code.original_bytes());
-                expected_codes.push(Bytes::new());
-                expected_codes.sort_unstable();
-            }
-            let mut actual_codes = witness.codes;
-            actual_codes.sort_unstable();
-            assert_eq!(actual_codes, expected_codes);
-        }
     }
 }
