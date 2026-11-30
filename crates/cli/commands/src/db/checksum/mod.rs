@@ -9,7 +9,8 @@ use reth_chainspec::EthereumHardforks;
 use reth_db::{static_file::iter_static_files, DatabaseEnv};
 use reth_db_api::{
     cursor::DbCursorRO,
-    table::{Decode, Table},
+    models::{BlockNumberAddress, ACCOUNT_KEY_LEN},
+    table::{Decode, Encode, Table},
     transaction::DbTx,
     DatabaseError, RawKey, RawTable, TableViewer, Tables,
 };
@@ -352,23 +353,24 @@ impl<H: Hasher> Checksummer<H> {
 /// Reconstruct MDBX `StorageChangeSets` key/value boundaries from a static-file row.
 ///
 /// MDBX layout:
-/// - key: `BlockNumberAddress` => `[8B block_number][20B address]`
-/// - value: `StorageEntry` => `[32B storage_key][compact U256 value]`
+/// - key: `BlockNumberAddress` => `[8B block_number][account key]`
+/// - value: `StorageEntry` => `[word index][compact U256 value]`
 ///
 /// Static-file row layout for `StorageBeforeTx`:
-/// - `[20B address][32B storage_key][compact U256 value]`
-fn split_storage_changeset_row(block_number: u64, row: &[u8]) -> eyre::Result<([u8; 28], &[u8])> {
-    if row.len() < 20 {
+/// - `[account key][word index][compact U256 value]`
+fn split_storage_changeset_row(
+    block_number: u64,
+    row: &[u8],
+) -> eyre::Result<(<BlockNumberAddress as Encode>::Encoded, &[u8])> {
+    let Some((account, value)) = row.split_at_checked(ACCOUNT_KEY_LEN) else {
         return Err(eyre::eyre!(
-            "Storage changeset row too short: expected at least 20 bytes, got {}",
+            "Storage changeset row too short: expected at least {ACCOUNT_KEY_LEN} bytes, got {}",
             row.len()
         ));
-    }
+    };
 
-    let mut key_buf = [0u8; 28];
-    key_buf[..8].copy_from_slice(&block_number.to_be_bytes());
-    key_buf[8..].copy_from_slice(&row[..20]);
-    Ok((key_buf, &row[20..]))
+    let key = BlockNumberAddress((block_number, Decode::decode(account)?)).encode();
+    Ok((key, value))
 }
 
 struct ChangeBasedChecksumInput<'a> {
@@ -410,9 +412,9 @@ fn checksum_change_based_segment<H: Hasher>(
             // its accumulator by `len` on each write(), so boundaries must
             // match exactly.
             let done = if is_storage {
-                // StorageChangeSets: MDBX key = BlockNumberAddress (28B),
+                // StorageChangeSets: MDBX key = BlockNumberAddress,
                 // value = compact StorageEntry. Column 0 is compact
-                // StorageBeforeTx = [20B address][32B key][compact U256].
+                // StorageBeforeTx = [account key][word index][compact U256].
                 let col = row[0];
                 let (key, value) = split_storage_changeset_row(block_number, col)?;
                 checksummer.write_entry(&key, value)

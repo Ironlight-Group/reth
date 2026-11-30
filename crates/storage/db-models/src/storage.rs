@@ -1,6 +1,15 @@
 use alloy_primitives::U256;
 use reth_primitives_traits::{AccountKey, ValueWithSubKey, WordIndex};
 
+/// Encoded width of an [`AccountKey`].
+pub const ACCOUNT_KEY_LEN: usize = size_of::<AccountKey>();
+
+/// Encoded width of a [`WordIndex`].
+pub const WORD_INDEX_LEN: usize = size_of::<WordIndex>();
+
+/// Encoded width of an [`AccountKey`] followed by a [`WordIndex`].
+pub const ACCOUNT_WORD_LEN: usize = ACCOUNT_KEY_LEN + WORD_INDEX_LEN;
+
 /// Storage entry as it is saved in the static files.
 ///
 /// [`WordIndex`] is the subkey.
@@ -35,14 +44,14 @@ impl reth_codecs::Compact for StorageBeforeTx {
         B: bytes::BufMut + AsMut<[u8]>,
     {
         buf.put_slice(self.address.as_slice());
-        buf.put_slice(&self.key.to_be_bytes::<32>());
-        self.value.to_compact(buf) + 52
+        buf.put_slice(&self.key.to_be_bytes::<WORD_INDEX_LEN>());
+        self.value.to_compact(buf) + ACCOUNT_WORD_LEN
     }
 
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
-        let address = AccountKey::from_slice(&buf[..20]);
-        let key = WordIndex::from_be_slice(&buf[20..52]);
-        let (value, out) = U256::from_compact(&buf[52..], len - 52);
+        let address = AccountKey::from_slice(&buf[..ACCOUNT_KEY_LEN]);
+        let key = WordIndex::from_be_slice(&buf[ACCOUNT_KEY_LEN..ACCOUNT_WORD_LEN]);
+        let (value, out) = U256::from_compact(&buf[ACCOUNT_WORD_LEN..], len - ACCOUNT_WORD_LEN);
         (Self { address, key, value }, out)
     }
 }

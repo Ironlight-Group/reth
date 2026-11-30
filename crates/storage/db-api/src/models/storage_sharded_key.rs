@@ -8,21 +8,21 @@ use derive_more::AsRef;
 use reth_primitives_traits::{AccountKey, WordIndex};
 use serde::{Deserialize, Serialize};
 
-use super::ShardedKey;
+use super::{sharded_key::BLOCK_NUMBER_SIZE, ShardedKey, ACCOUNT_KEY_LEN, ACCOUNT_WORD_LEN};
 
 /// Number of indices in one shard.
 pub const NUM_OF_INDICES_IN_SHARD: usize = 2_000;
 
 /// The size of [`StorageShardedKey`] encode bytes.
-/// The fields are: 20-byte account key, 32-byte word index, and 8-byte block number
-const STORAGE_SHARD_KEY_BYTES_SIZE: usize = 20 + 32 + 8;
+/// The fields are: account key, word index, and block number
+const STORAGE_SHARD_KEY_BYTES_SIZE: usize = ACCOUNT_WORD_LEN + BLOCK_NUMBER_SIZE;
 
 /// Stack-allocated encoded key for `StorageShardedKey`.
 ///
 /// This avoids heap allocation in hot database paths. The key layout is:
-/// - 20 bytes: [`AccountKey`]
-/// - 32 bytes: [`WordIndex`]
-/// - 8 bytes: `BlockNumber` (big-endian)
+/// - [`AccountKey`]
+/// - [`WordIndex`]
+/// - `BlockNumber` (big-endian)
 pub type StorageShardedKeyEncoded = [u8; STORAGE_SHARD_KEY_BYTES_SIZE];
 
 /// Sometimes data can be too big to be saved for a single key. This helps out by dividing the data
@@ -68,9 +68,10 @@ impl Encode for StorageShardedKey {
     #[inline]
     fn encode(self) -> Self::Encoded {
         let mut buf = [0u8; STORAGE_SHARD_KEY_BYTES_SIZE];
-        buf[..20].copy_from_slice(self.address.as_slice());
-        buf[20..52].copy_from_slice(&self.sharded_key.key.encode());
-        buf[52..].copy_from_slice(&self.sharded_key.highest_block_number.to_be_bytes());
+        buf[..ACCOUNT_KEY_LEN].copy_from_slice(&self.address.encode());
+        buf[ACCOUNT_KEY_LEN..ACCOUNT_WORD_LEN].copy_from_slice(&self.sharded_key.key.encode());
+        buf[ACCOUNT_WORD_LEN..]
+            .copy_from_slice(&self.sharded_key.highest_block_number.to_be_bytes());
         buf
     }
 }
@@ -80,13 +81,11 @@ impl Decode for StorageShardedKey {
         if value.len() != STORAGE_SHARD_KEY_BYTES_SIZE {
             return Err(DatabaseError::Decode)
         }
-        let block_num_index = value.len() - 8;
-
         let highest_block_number = u64::from_be_bytes(
-            value[block_num_index..].try_into().map_err(|_| DatabaseError::Decode)?,
+            value[ACCOUNT_WORD_LEN..].try_into().map_err(|_| DatabaseError::Decode)?,
         );
-        let address = AccountKey::decode(&value[..20])?;
-        let storage_key = WordIndex::decode(&value[20..52])?;
+        let address = AccountKey::decode(&value[..ACCOUNT_KEY_LEN])?;
+        let storage_key = WordIndex::decode(&value[ACCOUNT_KEY_LEN..ACCOUNT_WORD_LEN])?;
 
         Ok(Self { address, sharded_key: ShardedKey::new(storage_key, highest_block_number) })
     }
@@ -108,9 +107,9 @@ mod tests {
 
         let encoded = key.encode();
 
-        // Verify it's stack-allocated (60 bytes)
-        assert_eq!(encoded.len(), 60);
-        assert_eq!(std::mem::size_of_val(&encoded), 60);
+        // Verify it's stack-allocated
+        assert_eq!(encoded.len(), STORAGE_SHARD_KEY_BYTES_SIZE);
+        assert_eq!(std::mem::size_of_val(&encoded), STORAGE_SHARD_KEY_BYTES_SIZE);
 
         // Verify roundtrip (check against expected values since key was consumed)
         let decoded = StorageShardedKey::decode(&encoded).unwrap();

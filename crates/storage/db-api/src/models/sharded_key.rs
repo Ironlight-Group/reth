@@ -11,7 +11,7 @@ use std::hash::Hash;
 pub const NUM_OF_INDICES_IN_SHARD: usize = 2_000;
 
 /// Size of `BlockNumber` in bytes (u64 = 8 bytes).
-const BLOCK_NUMBER_SIZE: usize = std::mem::size_of::<BlockNumber>();
+pub(crate) const BLOCK_NUMBER_SIZE: usize = std::mem::size_of::<BlockNumber>();
 
 /// Sometimes data can be too big to be saved for a single key. This helps out by dividing the data
 /// into different shards. Example:

@@ -14,7 +14,7 @@ use reth_db_api::{
     database_metrics::DatabaseMetrics,
     models::{
         sharded_key::NUM_OF_INDICES_IN_SHARD, storage_sharded_key::StorageShardedKey, ShardedKey,
-        StorageSettings,
+        StorageSettings, ACCOUNT_WORD_LEN,
     },
     table::{Compress, Decode, Decompress, Encode, Table},
     tables, BlockNumberList, DatabaseError,
@@ -1072,7 +1072,7 @@ impl RocksDBProvider {
     ///
     /// Uses `delete_range_cf` from empty key to a max key (256 bytes of 0xFF).
     /// This end key must exceed the maximum encoded key size for any table.
-    /// Current max is ~60 bytes (`StorageShardedKey` = 20 + 32 + 8).
+    /// Current max is the encoded `StorageShardedKey`.
     pub fn clear<T: Table>(&self) -> ProviderResult<()> {
         let cf = self.get_cf_handle::<T>()?;
 
@@ -2552,16 +2552,16 @@ impl<'a> RocksDBBatch<'a> {
             "prune_storage_history_batch: targets must be sorted and unique"
         );
 
-        // StorageShardedKey layout: [address: 20][storage_key: 32][block: 8] = 60 bytes
-        // The first 52 bytes are the "prefix" that identifies (address, storage_key)
-        const PREFIX_LEN: usize = 52;
+        // StorageShardedKey layout: [address][storage_key][block]
+        // The (address, storage_key) bytes are the prefix that identifies the pair
+        const PREFIX_LEN: usize = ACCOUNT_WORD_LEN;
 
         let cf = self.provider.get_cf_handle::<tables::StoragesHistory>()?;
         let mut iter = self.provider.0.raw_iterator_cf(cf);
         let mut outcomes = PrunedIndices::default();
 
         for ((address, storage_key), to_block) in targets {
-            // Build the target prefix (first 52 bytes of encoded key)
+            // Build the target prefix from the encoded key
             let start_key = StorageShardedKey::new(*address, *storage_key, 0u64).encode();
             let target_prefix = &start_key[..PREFIX_LEN];
 
