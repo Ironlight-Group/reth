@@ -817,9 +817,9 @@ mod tests {
                             break
                         }
 
-                        tree.entry(keccak256(bn_address.address()))
+                        tree.entry(keccak256(bn_address.address().to_be_bytes()))
                             .or_default()
-                            .insert(keccak256(B256::from(entry.key)), entry.value);
+                            .insert(keccak256(entry.key.to_be_bytes()), entry.value);
                     }
                     for (hashed_address, storage) in tree {
                         for (hashed_slot, value) in storage {

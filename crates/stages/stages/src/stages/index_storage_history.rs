@@ -195,7 +195,7 @@ mod tests {
         stage_test_suite_ext, ExecuteStageTestRunner, StageTestRunner, TestRunnerError,
         TestStageDB, UnwindStageTestRunner,
     };
-    use alloy_primitives::{Address, BlockNumber, B256, U256};
+    use alloy_primitives::{BlockNumber, B256, U256};
     use itertools::Itertools;
     use reth_db_api::{
         cursor::DbCursorRO,
@@ -214,13 +214,13 @@ mod tests {
     };
     use std::collections::BTreeMap;
 
-    const ADDRESS: Address = Address::with_last_byte(1);
-    const STORAGE_KEY: U256 = U256::from_limbs([1, 0, 0, 0]);
+    const ADDRESS: AccountKey = 1;
+    const STORAGE_KEY: WordIndex = 1;
 
     const LAST_BLOCK_IN_FULL_SHARD: BlockNumber = NUM_OF_INDICES_IN_SHARD as BlockNumber;
     const MAX_BLOCK: BlockNumber = NUM_OF_INDICES_IN_SHARD as BlockNumber + 2;
 
-    const fn storage(key: U256) -> StorageEntry {
+    const fn storage(key: WordIndex) -> StorageEntry {
         // Value is not used in indexing stage.
         StorageEntry { key, value: U256::ZERO }
     }
@@ -669,7 +669,7 @@ mod tests {
                 blocks.iter(),
                 accounts.into_iter().map(|(addr, acc)| (addr, (acc, Vec::new()))),
                 0..3,
-                0..u64::MAX,
+                0..u64::from(u32::MAX),
             );
 
             // add block changeset from block 1.

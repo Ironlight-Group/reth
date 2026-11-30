@@ -161,6 +161,7 @@ impl<DB: Database> Database for CachedReadsDbMut<'_, DB> {
 mod tests {
     use super::*;
     use core::cell::Cell;
+    use reth_primitives_traits::account_key;
     use std::{error::Error, fmt, rc::Rc};
 
     #[test]
@@ -273,7 +274,7 @@ mod tests {
         let address = Address::repeat_byte(1);
         let code_hash = B256::repeat_byte(2);
         let block_hash = B256::repeat_byte(3);
-        let key = U256::from(4);
+        let key: WordIndex = 4;
         let value = U256::from(5);
         let reads = Rc::new(ReadCounts::default());
         let db = CountingDb {
@@ -291,8 +292,8 @@ mod tests {
         assert!(db.get_account(&address).unwrap().is_some());
         assert_eq!(db.get_code_by_hash(&code_hash).unwrap().original_bytes().as_ref(), [0x00]);
         assert_eq!(db.get_code_by_hash(&code_hash).unwrap().original_bytes().as_ref(), [0x00]);
-        assert_eq!(db.get_storage(&address, &key).unwrap(), value);
-        assert_eq!(db.get_storage(&address, &key).unwrap(), value);
+        assert_eq!(db.get_storage(&account_key(&address), &key).unwrap(), value);
+        assert_eq!(db.get_storage(&account_key(&address), &key).unwrap(), value);
         assert_eq!(db.get_block_hash(&U256::from(1)).unwrap(), block_hash);
         assert_eq!(db.get_block_hash(&U256::from(1)).unwrap(), block_hash);
 
@@ -302,7 +303,7 @@ mod tests {
         assert_eq!(reads.block_hashes.get(), 1);
 
         assert!(cached.accounts.contains_key(&address));
-        assert_eq!(cached.storage[&address][&key], value);
+        assert_eq!(cached.storage[&account_key(&address)][&key], value);
         assert!(cached.contracts.contains_key(&code_hash));
         assert_eq!(cached.block_hashes.get(&1), Some(&block_hash));
     }
@@ -310,7 +311,7 @@ mod tests {
     #[test]
     fn storage_of_an_absent_account_reads_the_backing_database() {
         let address = Address::repeat_byte(1);
-        let key = U256::from(4);
+        let key: WordIndex = 4;
         let value = U256::from(5);
         let reads = Rc::new(ReadCounts::default());
         let db = CountingDb {
@@ -325,8 +326,8 @@ mod tests {
         let mut db = cached.as_db_mut(db);
 
         assert!(db.get_account(&address).unwrap().is_none());
-        assert_eq!(db.get_storage(&address, &key).unwrap(), value);
-        assert_eq!(db.get_storage(&address, &key).unwrap(), value);
+        assert_eq!(db.get_storage(&account_key(&address), &key).unwrap(), value);
+        assert_eq!(db.get_storage(&account_key(&address), &key).unwrap(), value);
         assert_eq!(reads.storage.get(), 1);
     }
 }

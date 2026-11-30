@@ -1123,7 +1123,7 @@ mod tests {
         transaction::DbTxMut,
         BlockNumberList,
     };
-    use reth_primitives_traits::Account;
+    use reth_primitives_traits::{account_key, Account};
     use reth_provider::{
         test_utils::{create_test_provider_factory, MockNodeTypesWithDB},
         BlockWriter, ProviderFactory, StaticFileProviderFactory, StaticFileSegment,
@@ -1353,7 +1353,7 @@ mod tests {
         let address = Address::with_last_byte(1);
         let account_info = AccountInfo { nonce: 1, balance: U256::from(2), ..Default::default() };
         let block_hash = B256::with_last_byte(3);
-        let storage_key = U256::from(4);
+        let storage_key = 4;
         let storage_value = U256::from(5);
         let code_hash = B256::with_last_byte(6);
         let bytecode = Bytecode::new_raw([0x60, 0x01].into());
@@ -1362,7 +1362,7 @@ mod tests {
         execution_overlay.block_hashes_mut().push(BlockNumHash::new(1, block_hash));
         execution_overlay
             .storage_mut()
-            .entry(address)
+            .entry(account_key(&address))
             .or_default()
             .insert(storage_key, storage_value);
         execution_overlay.code_hashes_mut().insert(code_hash, bytecode.clone());
@@ -1376,7 +1376,10 @@ mod tests {
         assert!(provider.basic_account(&Address::with_last_byte(2)).unwrap().is_none());
         assert_eq!(provider.block_hash(1).unwrap(), Some(block_hash));
         assert_eq!(provider.canonical_hashes_range(1, 2).unwrap(), vec![block_hash]);
-        assert_eq!(provider.storage(address, storage_key).unwrap(), Some(storage_value));
+        assert_eq!(
+            provider.storage(account_key(&address), storage_key).unwrap(),
+            Some(storage_value)
+        );
         assert_eq!(
             provider.bytecode_by_hash(&code_hash).unwrap(),
             Some(reth_primitives_traits::Bytecode(bytecode))
@@ -1388,7 +1391,7 @@ mod tests {
     fn historical_execution_reads_use_history_indexes() {
         let (factory, blocks) = setup_frontiers(1, 3);
         let address = Address::with_last_byte(1);
-        let storage_key = U256::from(2);
+        let storage_key = 2;
         let account = Account { balance: U256::from(10), ..Default::default() };
         let storage = U256::from(10);
         let provider_rw = factory.provider_rw().unwrap();
@@ -1418,7 +1421,7 @@ mod tests {
             .tx_ref()
             .put::<tables::StoragesHistory>(
                 StorageShardedKey {
-                    address,
+                    address: account_key(&address),
                     sharded_key: ShardedKey { key: storage_key, highest_block_number: u64::MAX },
                 },
                 BlockNumberList::new([2]).unwrap(),
@@ -1427,14 +1430,14 @@ mod tests {
         provider_rw
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((2, address)),
+                BlockNumberAddress((2, account_key(&address))),
                 reth_primitives_traits::StorageEntry { key: storage_key, value: storage },
             )
             .unwrap();
         provider_rw
             .tx_ref()
             .put::<tables::PlainStorageState>(
-                address,
+                account_key(&address),
                 reth_primitives_traits::StorageEntry { key: storage_key, value: U256::from(20) },
             )
             .unwrap();
@@ -1447,7 +1450,7 @@ mod tests {
         let provider = state_provider_factory.database_provider_ro().unwrap();
 
         assert_eq!(provider.basic_account(&address).unwrap(), Some(account));
-        assert_eq!(provider.storage(address, storage_key).unwrap(), Some(storage));
+        assert_eq!(provider.storage(account_key(&address), storage_key).unwrap(), Some(storage));
     }
 
     #[test]
@@ -1456,7 +1459,7 @@ mod tests {
         let (factory, blocks) = setup_frontiers(2, 3);
         factory.set_storage_settings_cache(StorageSettings::v2());
         let address = Address::with_last_byte(1);
-        let storage_key = U256::from(2);
+        let storage_key = 2;
         let account =
             Account { bytecode_hash: Some(B256::with_last_byte(3)), ..Default::default() };
         let storage = U256::from(10);
@@ -1478,7 +1481,7 @@ mod tests {
         provider_rw
             .tx_ref()
             .put::<tables::PlainStorageState>(
-                address,
+                account_key(&address),
                 reth_primitives_traits::StorageEntry { key: storage_key, value: storage },
             )
             .unwrap();
@@ -1490,7 +1493,7 @@ mod tests {
         );
         let provider = state_provider_factory.database_provider_ro().unwrap();
         assert_eq!(provider.basic_account(&address).unwrap(), Some(account));
-        assert_eq!(provider.storage(address, storage_key).unwrap(), Some(storage));
+        assert_eq!(provider.storage(account_key(&address), storage_key).unwrap(), Some(storage));
 
         // Reverting to block 1 needs the changesets of block 2, which were never stored.
         let state_provider_factory = OverlayStateProviderFactory::<_, EthPrimitives>::new(

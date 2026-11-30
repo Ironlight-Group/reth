@@ -513,10 +513,10 @@ mod tests {
                 transitions
                     .iter()
                     .map(|(address, before, after)| (*address, before.clone(), after.clone())),
-                Vec::<(Address, Vec<_>)>::new(),
+                Vec::<(reth_primitives_traits::AccountKey, Vec<_>)>::new(),
                 [(
                     transitions.iter().map(|(address, before, _)| (*address, Some(before.clone()))),
-                    Vec::<(Address, Vec<_>)>::new(),
+                    Vec::<(reth_primitives_traits::AccountKey, Vec<_>)>::new(),
                 )],
                 [],
             ),

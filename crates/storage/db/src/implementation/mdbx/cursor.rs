@@ -408,14 +408,14 @@ mod tests {
         tables::StorageChangeSets,
         Database,
     };
-    use alloy_primitives::{Address, U256};
+    use alloy_primitives::U256;
     use reth_db_api::{
         cursor::{DbCursorRO, DbDupCursorRW},
         models::{BlockNumberAddress, ClientVersion},
         table::TableImporter,
         transaction::{DbTx, DbTxMut},
     };
-    use reth_primitives_traits::StorageEntry;
+    use reth_primitives_traits::{AccountKey, StorageEntry};
     use tempfile::TempDir;
 
     fn create_test_db() -> DatabaseEnv {
@@ -432,40 +432,19 @@ mod tests {
 
     #[test]
     fn test_import_table_with_range_works_on_dupsort() {
-        let addr1 = Address::with_last_byte(1);
-        let addr2 = Address::with_last_byte(2);
-        let addr3 = Address::with_last_byte(3);
+        let addr1: AccountKey = 1;
+        let addr2: AccountKey = 2;
+        let addr3: AccountKey = 3;
         let source_db = create_test_db();
         let target_db = create_test_db();
         let test_data = vec![
-            (
-                BlockNumberAddress((100, addr1)),
-                StorageEntry { key: U256::from(1), value: U256::from(100) },
-            ),
-            (
-                BlockNumberAddress((100, addr1)),
-                StorageEntry { key: U256::from(2), value: U256::from(200) },
-            ),
-            (
-                BlockNumberAddress((100, addr1)),
-                StorageEntry { key: U256::from(3), value: U256::from(300) },
-            ),
-            (
-                BlockNumberAddress((101, addr1)),
-                StorageEntry { key: U256::from(1), value: U256::from(400) },
-            ),
-            (
-                BlockNumberAddress((101, addr2)),
-                StorageEntry { key: U256::from(1), value: U256::from(500) },
-            ),
-            (
-                BlockNumberAddress((101, addr2)),
-                StorageEntry { key: U256::from(2), value: U256::from(600) },
-            ),
-            (
-                BlockNumberAddress((102, addr3)),
-                StorageEntry { key: U256::from(1), value: U256::from(700) },
-            ),
+            (BlockNumberAddress((100, addr1)), StorageEntry { key: 1, value: U256::from(100) }),
+            (BlockNumberAddress((100, addr1)), StorageEntry { key: 2, value: U256::from(200) }),
+            (BlockNumberAddress((100, addr1)), StorageEntry { key: 3, value: U256::from(300) }),
+            (BlockNumberAddress((101, addr1)), StorageEntry { key: 1, value: U256::from(400) }),
+            (BlockNumberAddress((101, addr2)), StorageEntry { key: 1, value: U256::from(500) }),
+            (BlockNumberAddress((101, addr2)), StorageEntry { key: 2, value: U256::from(600) }),
+            (BlockNumberAddress((102, addr3)), StorageEntry { key: 1, value: U256::from(700) }),
         ];
 
         // setup data
@@ -485,8 +464,8 @@ mod tests {
         target_tx
             .import_table_with_range::<StorageChangeSets, _>(
                 &source_tx,
-                Some(BlockNumberAddress((100, Address::ZERO))),
-                BlockNumberAddress((102, Address::repeat_byte(0xff))),
+                Some(BlockNumberAddress((100, 0))),
+                BlockNumberAddress((102, AccountKey::MAX)),
             )
             .unwrap();
         target_tx.commit().unwrap();

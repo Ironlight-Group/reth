@@ -94,14 +94,11 @@ impl Decode for StorageShardedKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{address, b256, U256};
 
     #[test]
     fn storage_sharded_key_encode_decode_roundtrip() {
-        let addr = address!("0102030405060708091011121314151617181920");
-        let storage_key = U256::from_be_bytes(
-            b256!("0001020304050607080910111213141516171819202122232425262728293031").0,
-        );
+        let addr: AccountKey = 0x0102_0304;
+        let storage_key: WordIndex = 0x0506_0708;
         let block_num = 0x123456789ABCDEFu64;
         let key = StorageShardedKey::new(addr, storage_key, block_num);
 
@@ -110,21 +107,18 @@ mod tests {
         // Verify it's stack-allocated
         assert_eq!(encoded.len(), STORAGE_SHARD_KEY_BYTES_SIZE);
         assert_eq!(std::mem::size_of_val(&encoded), STORAGE_SHARD_KEY_BYTES_SIZE);
+        assert_eq!(encoded[..ACCOUNT_WORD_LEN], [1, 2, 3, 4, 5, 6, 7, 8]);
 
         // Verify roundtrip (check against expected values since key was consumed)
         let decoded = StorageShardedKey::decode(&encoded).unwrap();
-        assert_eq!(decoded.address, address!("0102030405060708091011121314151617181920"));
+        assert_eq!(decoded.address, addr);
         assert_eq!(decoded.sharded_key.key, storage_key);
         assert_eq!(decoded.sharded_key.highest_block_number, 0x123456789ABCDEFu64);
     }
 
     #[test]
     fn storage_sharded_key_last_works() {
-        let addr = address!("0102030405060708091011121314151617181920");
-        let storage_key = U256::from_be_bytes(
-            b256!("0001020304050607080910111213141516171819202122232425262728293031").0,
-        );
-        let key = StorageShardedKey::last(addr, storage_key);
+        let key = StorageShardedKey::last(0x0102_0304, 0x0506_0708);
         assert_eq!(key.sharded_key.highest_block_number, u64::MAX);
 
         let encoded = key.encode();

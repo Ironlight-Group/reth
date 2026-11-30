@@ -1573,7 +1573,7 @@ mod tests {
                 let mut storage = HashMap::<_, _>::default();
                 if rng.random_bool(0.7) {
                     for _ in 0..rng.random_range(1..10) {
-                        let slot = U256::from(rng.random::<u64>());
+                        let slot = rng.random::<reth_primitives_traits::WordIndex>();
                         storage.insert(
                             slot,
                             StorageSlot::new_changed(U256::ZERO, U256::from(rng.random::<u64>())),
@@ -1631,7 +1631,7 @@ mod tests {
                     let storage_entries = account.storage.iter().map(|(slot, value)| {
                         StorageEntry { key: *slot, value: value.present_value }
                     });
-                    (account.address, storage_entries)
+                    (reth_primitives_traits::account_key(&account.address), storage_entries)
                 });
                 provider_rw
                     .insert_storage_for_hashing(storage_updates)
@@ -1645,7 +1645,7 @@ mod tests {
                 let storage: HashMap<B256, U256> = account
                     .storage
                     .iter()
-                    .map(|(key, value)| (B256::from(*key), value.present_value))
+                    .map(|(key, value)| (B256::from(U256::from(*key)), value.present_value))
                     .collect();
                 let entry = accumulated_state.entry(account.address).or_default();
                 entry.0 = reth_primitives_traits::Account::from(account.current.as_ref().unwrap());

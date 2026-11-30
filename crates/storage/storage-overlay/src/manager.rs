@@ -1089,7 +1089,7 @@ mod tests {
     use evm2::{bytecode::Bytecode, evm::AccountInfo};
     use reth_chain_state::{test_utils::TestBlockBuilder, ExecutedBlock};
     use reth_ethereum_primitives::EthPrimitives;
-    use reth_primitives_traits::Account;
+    use reth_primitives_traits::{account_key, Account, WordIndex};
     #[cfg(feature = "rayon")]
     use reth_tasks::WorkerPool;
     use reth_trie::{updates::TrieUpdatesSorted, HashedPostState, HashedStorage, SortedTrieData};
@@ -1114,14 +1114,17 @@ mod tests {
             )])
             .into_sorted();
         let address = Address::with_last_byte(id);
-        let slot = U256::from(id);
+        let slot = WordIndex::from(id);
         let code_hash = B256::with_last_byte(id.saturating_add(64));
         let state = BundleState::builder(block.block_number()..=block.block_number())
             .state_present_account_info(
                 address,
                 AccountInfo { nonce: id as u64, balance: U256::from(id), ..Default::default() },
             )
-            .state_storage(address, HashMap::from_iter([(slot, (U256::ZERO, U256::from(id)))]))
+            .state_storage(
+                account_key(&address),
+                HashMap::from_iter([(slot, (U256::ZERO, U256::from(id)))]),
+            )
             .contract(code_hash, Bytecode::new_raw(vec![id].into()))
             .build();
         let mut execution_output = (*block.execution_output).clone();
@@ -1213,7 +1216,10 @@ mod tests {
             let address = Address::with_last_byte(id);
             let code_hash = B256::with_last_byte(id + 64);
             assert_eq!(overlay.accounts()[&address].as_ref().unwrap().nonce, id as u64);
-            assert_eq!(overlay.storage()[&address][&U256::from(id)], U256::from(id));
+            assert_eq!(
+                overlay.storage()[&account_key(&address)][&WordIndex::from(id)],
+                U256::from(id)
+            );
             assert_eq!(overlay.code_hashes()[&code_hash], Bytecode::new_raw(vec![id].into()));
         }
         assert_eq!(
@@ -1481,7 +1487,10 @@ mod tests {
         for id in 2..=3 {
             let address = Address::with_last_byte(id);
             assert_eq!(overlay.accounts()[&address].as_ref().unwrap().nonce, id as u64);
-            assert_eq!(overlay.storage()[&address][&U256::from(id)], U256::from(id));
+            assert_eq!(
+                overlay.storage()[&account_key(&address)][&WordIndex::from(id)],
+                U256::from(id)
+            );
         }
         let cached = manager.execution_overlay_for_parent(tip_hash, new_anchor).unwrap();
         assert!(Arc::ptr_eq(&overlay, &cached));

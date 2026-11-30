@@ -1279,7 +1279,11 @@ mod tests {
         let execution_cache = PayloadExecutionCache::default();
         let saved = SavedCache::new(B256::repeat_byte(1), crate::tree::ExecutionCache::new(1_000));
         let address = Address::with_last_byte(1);
-        saved.cache().insert_storage(address, U256::ZERO, Some(U256::from(7)));
+        saved.cache().insert_storage(
+            reth_primitives_traits::account_key(&address),
+            0,
+            Some(U256::from(7)),
+        );
         execution_cache.update_with_guard(|slot| *slot = Some(saved.clone()));
         // Keep the drop worker occupied: a queued SavedCache would delay cache reuse.
         let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -1302,7 +1306,11 @@ mod tests {
         assert!(observed.load(Ordering::Relaxed), "save duration was not recorded");
         let saved = execution_cache.get_cache_for(B256::repeat_byte(2)).unwrap();
         assert_eq!(
-            saved.cache().get_or_try_insert_storage_with(address, U256::ZERO, || Err(())),
+            saved.cache().get_or_try_insert_storage_with(
+                reth_primitives_traits::account_key(&address),
+                0,
+                || Err(())
+            ),
             Ok(reth_execution_cache::CachedStatus::Cached(U256::from(7))),
             "handoff must preserve the warmed contents",
         );

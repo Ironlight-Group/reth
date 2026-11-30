@@ -21,6 +21,7 @@ use reth_network_p2p::{
     headers::downloader::{HeaderDownloader, SyncTarget},
 };
 use reth_primitives_traits::{
+    account_key,
     proofs::{calculate_receipt_root, calculate_transaction_root},
     RecoveredBlock, SealedBlock,
 };
@@ -482,7 +483,7 @@ async fn run_pipeline_forward_and_unwind(
         // Verify the counter contract's storage was updated
         // After num_blocks blocks with 1 increment each, slot 0 should be num_blocks
         let state = provider.latest();
-        let counter_storage = state.storage(CONTRACT_ADDRESS, U256::ZERO)?;
+        let counter_storage = state.storage(account_key(&CONTRACT_ADDRESS), 0)?;
         assert_eq!(
             counter_storage,
             Some(U256::from(num_blocks)),
@@ -512,7 +513,7 @@ async fn run_pipeline_forward_and_unwind(
         );
         // Latest state is plain and only the Execution unwind reverts it.
         assert_eq!(
-            provider.latest().storage(CONTRACT_ADDRESS, U256::ZERO)?,
+            provider.latest().storage(account_key(&CONTRACT_ADDRESS), 0)?,
             Some(U256::from(num_blocks))
         );
         drop(provider);
@@ -573,7 +574,7 @@ async fn run_pipeline_forward_and_unwind(
         }
 
         let state = provider.latest();
-        let counter_storage = state.storage(CONTRACT_ADDRESS, U256::ZERO)?;
+        let counter_storage = state.storage(account_key(&CONTRACT_ADDRESS), 0)?;
         assert_eq!(
             counter_storage,
             Some(U256::from(unwind_target)),
@@ -647,7 +648,7 @@ async fn run_pipeline_forward_and_unwind(
         }
 
         let state = provider.latest();
-        let counter_storage = state.storage(CONTRACT_ADDRESS, U256::ZERO)?;
+        let counter_storage = state.storage(account_key(&CONTRACT_ADDRESS), 0)?;
         assert_eq!(
             counter_storage,
             Some(U256::from(num_blocks)),
@@ -662,7 +663,10 @@ async fn run_pipeline_forward_and_unwind(
         pipeline_provider_factory = reopen_provider_factory(pipeline_provider_factory).await?;
         assert_eq!(pipeline_provider_factory.check_consistency()?, (None, None));
         assert_eq!(
-            pipeline_provider_factory.provider()?.latest().storage(CONTRACT_ADDRESS, U256::ZERO)?,
+            pipeline_provider_factory
+                .provider()?
+                .latest()
+                .storage(account_key(&CONTRACT_ADDRESS), 0)?,
             Some(U256::from(num_blocks))
         );
     }

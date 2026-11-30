@@ -579,8 +579,8 @@ mod tests {
         // Create a new BundleState object with initial data
         let bundle = BundleState::new(
             vec![(Address::repeat_byte(2), None, Some(AccountInfo::default()))],
-            Vec::<(Address, Vec<_>)>::new(),
-            vec![(vec![(Address::repeat_byte(2), None)], Vec::<(Address, Vec<_>)>::new())],
+            Vec::<(AccountKey, Vec<_>)>::new(),
+            vec![(vec![(Address::repeat_byte(2), Some(None))], Vec::<(AccountKey, Vec<_>)>::new())],
             vec![],
         );
 
@@ -615,12 +615,11 @@ mod tests {
 
         // Create a BundleStateInit object and insert initial data
         let mut state_init: BundleStateInit = AddressMap::default();
-        state_init
-            .insert(Address::repeat_byte(2), (None, Some(Account::default()), Default::default()));
+        state_init.insert(Address::repeat_byte(2), (None, Some(Account::default())));
 
-        // Create an AddressMap for account reverts and insert initial data
-        let mut revert_inner: AddressMap<AccountRevertInit> = AddressMap::default();
-        revert_inner.insert(Address::repeat_byte(2), (None, vec![]));
+        // Create the block's reverts: the account did not exist before it
+        let mut revert_inner = BlockRevertsInit::default();
+        revert_inner.accounts.insert(Address::repeat_byte(2), None);
 
         // Create a RevertsInit object and insert the revert_inner data
         let mut revert_init: RevertsInit = HashMap::default();
@@ -631,6 +630,7 @@ mod tests {
         assert_eq!(
             ExecutionOutcome::new_init(
                 state_init,
+                BundleStorageInit::default(),
                 revert_init,
                 vec![],
                 receipts,

@@ -847,7 +847,7 @@ mod tests {
         tables,
         transaction::DbTxMut,
     };
-    use reth_primitives_traits::{Account, StorageEntry};
+    use reth_primitives_traits::{account_key, Account, StorageEntry, WordIndex};
     use reth_provider::{
         test_utils::{create_test_provider_factory, MockNodeTypesWithDB},
         BlockWriter, ProviderFactory,
@@ -878,14 +878,17 @@ mod tests {
             Default::default(),
         );
         let address = Address::with_last_byte(id);
-        let slot = U256::from(id);
+        let slot = WordIndex::from(id);
         let code_hash = B256::with_last_byte(id.saturating_add(64));
         let state = BundleState::builder(block.block_number()..=block.block_number())
             .state_present_account_info(
                 address,
                 AccountInfo { nonce: id as u64, balance: U256::from(id), ..Default::default() },
             )
-            .state_storage(address, HashMap::from_iter([(slot, (U256::ZERO, U256::from(id)))]))
+            .state_storage(
+                account_key(&address),
+                HashMap::from_iter([(slot, (U256::ZERO, U256::from(id)))]),
+            )
             .contract(code_hash, Bytecode::new_raw(vec![id].into()))
             .build();
         let mut execution_output = (*block.execution_output).clone();
@@ -959,7 +962,7 @@ mod tests {
     fn execution_overlay_extends_bundle_state() {
         let address = Address::with_last_byte(1);
         let no_storage = Address::with_last_byte(2);
-        let slot = U256::from(2);
+        let slot = 2;
         let value = U256::from(3);
         let code = Bytecode::new_raw(vec![0x60, 0x00].into());
         let code_hash = code.hash_slow();
@@ -967,7 +970,7 @@ mod tests {
         let state = BundleState::builder(0..=0)
             .state_present_account_info(address, account.clone())
             .state_present_account_info(no_storage, AccountInfo::default())
-            .state_storage(address, HashMap::from_iter([(slot, (U256::ZERO, value))]))
+            .state_storage(account_key(&address), HashMap::from_iter([(slot, (U256::ZERO, value))]))
             .contract(code_hash, code.clone())
             .build();
         let mut overlay = ExecutionOverlay::default();
@@ -976,9 +979,9 @@ mod tests {
         let stored_account = overlay.accounts[&address].as_ref().unwrap();
         assert_eq!(stored_account, &account);
         assert_eq!(stored_account.code, Some(code.clone()));
-        assert_eq!(overlay.storage[&address][&slot], value);
-        assert!(!overlay.storage.contains_key(&no_storage));
-        assert_eq!(overlay.storage_value(no_storage, slot), None);
+        assert_eq!(overlay.storage[&account_key(&address)][&slot], value);
+        assert!(!overlay.storage.contains_key(&account_key(&no_storage)));
+        assert_eq!(overlay.storage_value(account_key(&no_storage), slot), None);
         assert_eq!(overlay.code_hashes[&code_hash], code);
     }
 
@@ -992,12 +995,12 @@ mod tests {
         );
 
         let mut overlay = ExecutionOverlay::default();
-        overlay.storage.entry(address).or_default().insert(U256::ZERO, U256::from(1));
+        overlay.storage.entry(account_key(&address)).or_default().insert(0, U256::from(1));
         overlay.extend_state(&state);
 
         assert_eq!(overlay.accounts[&address], None);
-        assert_eq!(overlay.storage_value(address, U256::ZERO), Some(U256::from(1)));
-        assert_eq!(overlay.storage_value(address, U256::from(1)), None);
+        assert_eq!(overlay.storage_value(account_key(&address), 0), Some(U256::from(1)));
+        assert_eq!(overlay.storage_value(account_key(&address), 1), None);
     }
 
     #[test]
@@ -1007,12 +1010,15 @@ mod tests {
         let state = BundleState::builder(0..=0)
             .state_original_account_info(address, info.clone())
             .state_present_account_info(address, info.clone())
-            .state_storage(address, HashMap::from_iter([(U256::ZERO, (U256::ZERO, U256::from(1)))]))
+            .state_storage(
+                account_key(&address),
+                HashMap::from_iter([(0, (U256::ZERO, U256::from(1)))]),
+            )
             .build();
         let mut overlay = ExecutionOverlay::default();
         overlay.extend_state(&state);
         assert!(!overlay.accounts.contains_key(&address));
-        assert_eq!(overlay.storage_value(address, U256::ZERO), Some(U256::from(1)));
+        assert_eq!(overlay.storage_value(account_key(&address), 0), Some(U256::from(1)));
 
         overlay.accounts.insert(address, Some(info.clone()));
         overlay.extend_state(&state);
@@ -1210,7 +1216,7 @@ mod tests {
         let (factory, blocks) = setup_frontiers(1, 3);
         let provider_rw = factory.provider_rw().unwrap();
         let address = Address::with_last_byte(1);
-        let slot = U256::from(5);
+        let slot = 5;
 
         provider_rw
             .tx_ref()
@@ -1236,7 +1242,7 @@ mod tests {
             provider_rw
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
-                    BlockNumberAddress((block_number, address)),
+                    BlockNumberAddress((block_number, account_key(&address))),
                     StorageEntry { key: slot, value: U256::from(value) },
                 )
                 .unwrap();
@@ -1273,9 +1279,9 @@ mod tests {
 
         for id in [3, 4] {
             let address = Address::with_last_byte(id);
-            let slot = U256::from(id);
+            let slot = WordIndex::from(id);
             assert_eq!(overlay.accounts[&address].as_ref().unwrap().balance, U256::from(id));
-            assert_eq!(overlay.storage[&address][&slot], U256::from(id));
+            assert_eq!(overlay.storage[&account_key(&address)][&slot], U256::from(id));
             assert!(overlay.code_hashes.contains_key(&B256::with_last_byte(id + 64)));
         }
         assert_eq!(
@@ -1291,7 +1297,7 @@ mod tests {
     fn execution_overlay_marks_historical_fallback_for_managed_fork() {
         let (factory, blocks) = setup_frontiers(1, 3);
         let address = Address::with_last_byte(1);
-        let slot = U256::ONE;
+        let slot = 1;
         let provider_rw = factory.provider_rw().unwrap();
         for (block_number, balance, storage_value) in [(2u64, 10u64, 10u64), (3u64, 20u64, 15u64)] {
             provider_rw
@@ -1307,7 +1313,7 @@ mod tests {
             provider_rw
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
-                    BlockNumberAddress((block_number, address)),
+                    BlockNumberAddress((block_number, account_key(&address))),
                     StorageEntry { key: slot, value: U256::from(storage_value) },
                 )
                 .unwrap();
@@ -1344,7 +1350,7 @@ mod tests {
         assert_eq!(fallback_block_number, Some(2));
 
         assert_eq!(overlay.accounts[&address].as_ref().unwrap().balance, U256::ONE);
-        assert_eq!(overlay.storage[&address][&slot], U256::ONE);
+        assert_eq!(overlay.storage[&account_key(&address)][&slot], U256::ONE);
         assert_eq!(
             overlay.block_hashes,
             [side_block_two, side_block_three]

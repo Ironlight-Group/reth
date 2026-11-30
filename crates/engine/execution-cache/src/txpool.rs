@@ -56,6 +56,7 @@ mod tests {
     use super::*;
     use alloy_primitives::U256;
     use reth_evm::cached::{AccountInfo, Bytecode as EvmBytecode};
+    use reth_primitives_traits::account_key;
 
     #[test]
     fn lookups_preserve_cache_semantics() {
@@ -66,7 +67,7 @@ mod tests {
 
         let mut reads = CachedReads::default();
         reads.insert_account(owner, AccountInfo { nonce: 3, ..Default::default() });
-        reads.insert_storage(owner, [(U256::ONE, U256::from(7)), (U256::from(2), U256::ZERO)]);
+        reads.insert_storage(account_key(&owner), [(1, U256::from(7)), (2, U256::ZERO)]);
         reads.accounts.insert(missing, None);
         reads.contracts.insert(code_hash, EvmBytecode::new_legacy([0xef, 0x01].into()));
         reads.contracts.insert(empty_code_hash, EvmBytecode::default());
@@ -77,11 +78,11 @@ mod tests {
         assert_eq!(snapshot.account(&missing), Some(None), "non-existence is a cacheable fact");
         assert_eq!(snapshot.account(&Address::repeat_byte(0x03)), None);
 
-        let slot = |n: u64| U256::from(n);
-        assert_eq!(snapshot.storage(owner, slot(1)), Some(U256::from(7)));
-        assert_eq!(snapshot.storage(owner, slot(2)), Some(U256::ZERO), "zero values are hits");
-        assert_eq!(snapshot.storage(owner, slot(9)), None);
-        assert_eq!(snapshot.storage(missing, slot(1)), None);
+        let (owner_id, missing_id) = (account_key(&owner), account_key(&missing));
+        assert_eq!(snapshot.storage(owner_id, 1), Some(U256::from(7)));
+        assert_eq!(snapshot.storage(owner_id, 2), Some(U256::ZERO), "zero values are hits");
+        assert_eq!(snapshot.storage(owner_id, 9), None);
+        assert_eq!(snapshot.storage(missing_id, 1), None);
 
         let code = snapshot.bytecode(&code_hash).unwrap().unwrap();
         assert!(code.is_legacy());

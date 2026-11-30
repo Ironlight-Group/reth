@@ -463,7 +463,7 @@ mod tests {
         for (i, (addr, account)) in accounts.into_iter().enumerate() {
             // Create storage entries for each account
             let mut storage = HashMap::default();
-            let storage_key = U256::from(i + 1);
+            let storage_key = i as reth_primitives_traits::WordIndex + 1;
             storage.insert(
                 storage_key,
                 StorageSlot {
@@ -490,7 +490,7 @@ mod tests {
             };
 
             bundle_state.state.insert(addr, bundle_account);
-            bundle_state.storage.insert(addr, storage);
+            bundle_state.storage.insert(reth_primitives_traits::account_key(&addr), storage);
         }
 
         // Generate realistic contract bytecode using generators

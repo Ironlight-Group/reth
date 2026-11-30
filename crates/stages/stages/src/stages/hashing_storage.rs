@@ -287,7 +287,7 @@ mod tests {
         stage_test_suite_ext, ExecuteStageTestRunner, StageTestRunner, TestRunnerError,
         TestStageDB, UnwindStageTestRunner,
     };
-    use alloy_primitives::{Address, U256};
+    use alloy_primitives::U256;
     use assert_matches::assert_matches;
     use rand::Rng;
     use reth_db_api::{
@@ -295,7 +295,7 @@ mod tests {
         models::{BlockNumberAddress, StoredBlockBodyIndices},
     };
     use reth_ethereum_primitives::Block;
-    use reth_primitives_traits::{SealedBlock, StorageEntry};
+    use reth_primitives_traits::{account_key, AccountKey, SealedBlock, StorageEntry};
     use reth_provider::providers::StaticFileWriter;
     use reth_testing_utils::generators::{
         self, random_block_range, random_contract_account_range, BlockRangeParams,
@@ -444,12 +444,12 @@ mod tests {
 
                             for _ in 0..2 {
                                 let new_entry = StorageEntry {
-                                    key: keccak256([rng.random::<u8>()]).into(),
+                                    key: rng.random::<u8>().into(),
                                     value: U256::from(rng.random::<u8>() % 30 + 1),
                                 };
                                 self.insert_storage_entry(
                                     tx,
-                                    (block_number, *addr).into(),
+                                    (block_number, account_key(addr)).into(),
                                     new_entry,
                                     progress.number == stage_progress,
                                 )?;
@@ -465,9 +465,11 @@ mod tests {
                     if has_reward {
                         self.insert_storage_entry(
                             tx,
-                            (block_number, Address::random()).into(),
+                            (block_number, rng.random::<AccountKey>()).into(),
                             StorageEntry {
-                                key: keccak256("mining").into(),
+                                key: u32::from_be_bytes(
+                                    keccak256("mining")[..4].try_into().unwrap(),
+                                ),
                                 value: U256::from(rng.random::<u32>()),
                             },
                             progress.number == stage_progress,
@@ -532,9 +534,9 @@ mod tests {
                     let mut expected = 0;
 
                     while let Some((address, entry)) = storage_cursor.next()? {
-                        let key = keccak256(B256::from(entry.key));
-                        let got =
-                            hashed_storage_cursor.seek_by_key_subkey(keccak256(address), key)?;
+                        let key = keccak256(entry.key.to_be_bytes());
+                        let got = hashed_storage_cursor
+                            .seek_by_key_subkey(keccak256(address.to_be_bytes()), key)?;
                         assert_eq!(
                             got,
                             Some(HashedStorageEntry { key, value: entry.value }),
@@ -570,9 +572,9 @@ mod tests {
             tx.put::<tables::PlainStorageState>(bn_address.address(), entry)?;
 
             if hash {
-                let hashed_address = keccak256(bn_address.address());
+                let hashed_address = keccak256(bn_address.address().to_be_bytes());
                 let hashed_entry = HashedStorageEntry {
-                    key: keccak256(B256::from(entry.key)),
+                    key: keccak256(entry.key.to_be_bytes()),
                     value: entry.value,
                 };
 

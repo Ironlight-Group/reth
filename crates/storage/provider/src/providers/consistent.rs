@@ -1470,7 +1470,9 @@ mod tests {
     };
     use reth_ethereum_primitives::Block;
     use reth_execution_types::{BlockExecutionOutput, BlockExecutionResult, ExecutionOutcome};
-    use reth_primitives_traits::{RecoveredBlock, SealedBlock, StorageEntry};
+    use reth_primitives_traits::{
+        account_key, RecoveredBlock, SealedBlock, StorageEntry, WordIndex,
+    };
     use reth_storage_api::{
         BlockReader, BlockSource, ChangeSetReader, StateReader, StorageChangeSetReader,
         StorageSettingsCache,
@@ -1870,7 +1872,7 @@ mod tests {
             balance: U256::from(1000),
             ..Default::default()
         };
-        let slot = U256::from(0x42);
+        let slot: WordIndex = 0x42;
 
         let mut rng = generators::rng();
         let factory = create_test_provider_factory();
@@ -1913,7 +1915,7 @@ mod tests {
         )?;
 
         provider_rw.tx_ref().put::<tables::PlainStorageState>(
-            address,
+            account_key(&address),
             StorageEntry { key: slot, value: U256::from(100) },
         )?;
         provider_rw.tx_ref().put::<tables::PlainAccountState>(address, account)?;
@@ -1924,7 +1926,7 @@ mod tests {
         let outcome = provider.get_state(1)?.expect("should return execution outcome");
 
         assert!(outcome.bundle.state.contains_key(&address), "should have account in bundle state");
-        let storage = &outcome.bundle.storage[&address];
+        let storage = &outcome.bundle.storage[&account_key(&address)];
 
         let storage_slot = storage.get(&slot).expect("should have the slot in storage");
 
@@ -1951,7 +1953,7 @@ mod tests {
             balance: U256::from(1000),
             ..Default::default()
         };
-        let slot = U256::from(0x42);
+        let slot: WordIndex = 0x42;
 
         let provider_rw = factory.provider_rw()?;
         provider_rw.append_blocks_with_state(
@@ -2045,7 +2047,7 @@ mod tests {
             balance: U256::from(1000),
             ..Default::default()
         };
-        let slot = U256::from(0x42);
+        let slot: WordIndex = 0x42;
 
         let provider_rw = factory.provider_rw()?;
         provider_rw.append_blocks_with_state(
@@ -2116,7 +2118,7 @@ mod tests {
         let all_changesets = consistent_provider.storage_changesets_range(0..=2)?;
 
         assert_eq!(all_changesets.len(), 2, "should have one changeset entry per block");
-        let keys: Vec<U256> = all_changesets.iter().map(|(_, entry)| entry.key).collect();
+        let keys: Vec<WordIndex> = all_changesets.iter().map(|(_, entry)| entry.key).collect();
 
         assert_eq!(
             keys[0], keys[1],

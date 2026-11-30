@@ -56,7 +56,7 @@ mod tests {
 
     use super::*;
     use alloy_eips::BlockId;
-    use alloy_primitives::{map::AddressMap, Address, StorageKey, StorageValue, B256, U256};
+    use alloy_primitives::{map::AddressMap, Address, StorageValue, B256, U256};
     use alloy_rpc_types_eth::TransactionRequest;
     use alloy_serde::JsonStorageKey;
     use reth_chainspec::ChainSpec;
@@ -114,26 +114,19 @@ mod tests {
 
     #[tokio::test]
     async fn test_storage() {
-        // === Noop ===
-        let eth_api = noop_eth_api();
+        // Storage is keyed by account id and word index, so a request by address and 32-byte
+        // slot is refused whatever the provider holds.
         let address = Address::random();
-        let storage = eth_api.storage_at(address, U256::ZERO.into(), None).await.unwrap();
-        assert_eq!(storage, U256::ZERO.to_be_bytes());
-
-        // === Mock ===
-        let storage_value = StorageValue::from(1337);
-        let storage_key = StorageKey::random();
-        let storage = [(storage_key.into(), storage_value)];
+        let err = noop_eth_api().storage_at(address, U256::ZERO.into(), None).await.unwrap_err();
+        assert!(matches!(err, EthApiError::Unsupported(_)), "{err:?}");
 
         let accounts = AddressMap::from_iter([(
             address,
-            ExtendedAccount::new(0, U256::ZERO).extend_storage(storage),
+            ExtendedAccount::new(0, U256::ZERO).extend_storage([(0, StorageValue::from(1337))]),
         )]);
-        let eth_api = mock_eth_api(accounts);
-
-        let storage_key: U256 = storage_key.into();
-        let storage = eth_api.storage_at(address, storage_key.into(), None).await.unwrap();
-        assert_eq!(storage, storage_value.to_be_bytes());
+        let err =
+            mock_eth_api(accounts).storage_at(address, U256::ZERO.into(), None).await.unwrap_err();
+        assert!(matches!(err, EthApiError::Unsupported(_)), "{err:?}");
     }
 
     #[tokio::test]

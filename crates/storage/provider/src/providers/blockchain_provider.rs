@@ -1185,7 +1185,8 @@ mod tests {
         BlockExecutionOutput, BlockExecutionResult, Chain, DecodedEvmBal, ExecutionOutcome,
     };
     use reth_primitives_traits::{
-        Account, Block as _, RecoveredBlock, SealedBlock, SignerRecoverable, StorageEntry,
+        account_key, Account, Block as _, RecoveredBlock, SealedBlock, SignerRecoverable,
+        StorageEntry, WordIndex,
     };
     use reth_stages_types::{StageCheckpoint, StageId};
     use reth_storage_api::{
@@ -1212,6 +1213,11 @@ mod tests {
         ops::{Bound, Range, RangeBounds},
         sync::Arc,
     };
+
+    /// The word index of a slot given as a 32-byte big-endian key below 2^32.
+    fn word_of(slot: B256) -> WordIndex {
+        WordIndex::from_be_bytes(slot[28..].try_into().unwrap())
+    }
 
     #[test]
     fn historical_proofs_complete_masked_trie_rows() -> eyre::Result<()> {
@@ -1266,11 +1272,10 @@ mod tests {
                     .state_original_account_info(address, info.clone())
                     .state_present_account_info(address, info)
                     .state_storage(
-                        address,
-                        std::iter::once((U256::from_be_bytes(slot.0), (U256::ONE, value)))
-                            .collect(),
+                        account_key(&address),
+                        std::iter::once((word_of(slot), (U256::ONE, value))).collect(),
                     )
-                    .revert_storage(number, address, vec![(U256::from_be_bytes(slot.0), U256::ONE)])
+                    .revert_storage(number, account_key(&address), vec![(word_of(slot), U256::ONE)])
                     .build();
                 (
                     HashedPostState::from_hashed_storage(
@@ -3437,10 +3442,10 @@ mod tests {
         let hashed_address = keccak256(address);
         provider_rw.insert_account_for_hashing([(address, Some(account))])?;
         let slots = [
-            StorageEntry { key: U256::from(1), value: U256::from(10) },
-            StorageEntry { key: U256::from(2), value: U256::from(20) },
+            StorageEntry { key: 1, value: U256::from(10) },
+            StorageEntry { key: 2, value: U256::from(20) },
         ];
-        provider_rw.insert_storage_for_hashing([(address, slots)])?;
+        provider_rw.insert_storage_for_hashing([(account_key(&address), slots)])?;
         provider_rw.commit()?;
 
         let provider = BlockchainProvider::new(factory)?;
@@ -3454,7 +3459,7 @@ mod tests {
             .unwrap();
         assert_eq!(returned.end, RangeEnd::Exhausted);
         let mut expected: Vec<_> =
-            slots.iter().map(|entry| (keccak256(B256::from(entry.key)), entry.value)).collect();
+            slots.iter().map(|entry| (keccak256(entry.key.to_be_bytes()), entry.value)).collect();
         expected.sort_by_key(|(hash, _)| *hash);
         assert_eq!(returned.items, expected);
 
@@ -3479,11 +3484,11 @@ mod tests {
 
         let (address, account) = random_account(1);
         let hashed_address = keccak256(address);
-        let hashed_slot = keccak256(B256::with_last_byte(1));
+        let hashed_slot = keccak256(1u32.to_be_bytes());
         provider_rw.insert_account_for_hashing([(address, Some(account))])?;
         provider_rw.insert_storage_for_hashing([(
-            address,
-            [StorageEntry { key: U256::from(1), value: U256::from(10) }],
+            account_key(&address),
+            [StorageEntry { key: 1, value: U256::from(10) }],
         )])?;
         provider_rw.commit()?;
 
@@ -3704,7 +3709,7 @@ mod tests {
 
         let (address, account) = random_account(1);
         let hashed_address = keccak256(address);
-        let slot_key = U256::from(1);
+        let slot_key: WordIndex = 1;
         let slot = slot_key;
         let value = U256::from(42);
 
@@ -3712,7 +3717,7 @@ mod tests {
         hashed_state.accounts.insert(hashed_address, Some(account.clone()));
         hashed_state.storages.insert(
             hashed_address,
-            HashedStorage::from_iter([(keccak256(B256::from(slot_key)), value)]),
+            HashedStorage::from_iter([(keccak256(slot_key.to_be_bytes()), value)]),
         );
 
         let storage = [(slot, (U256::ZERO, value))];
@@ -3767,7 +3772,7 @@ mod tests {
             provider.state_by_block_hash(block_hash)?,
         ] {
             assert_eq!(state.basic_account(&address)?, Some(account.clone()));
-            assert_eq!(state.storage(address, slot_key)?, Some(value));
+            assert_eq!(state.storage(account_key(&address), slot_key)?, Some(value));
         }
 
         Ok(())
@@ -3863,16 +3868,16 @@ mod tests {
         // State A: the account and its one storage slot as of the retained anchor.
         let (address, account_a) = random_account(1);
         let hashed_address = keccak256(address);
-        let slot_key = U256::from(1);
+        let slot_key: WordIndex = 1;
         let slot = slot_key;
-        let hashed_slot = keccak256(B256::from(slot_key));
+        let hashed_slot = keccak256(slot_key.to_be_bytes());
         let value_a = U256::ONE;
 
         let factory = test_provider_factory_with_genesis()?;
         let provider_rw = factory.provider_rw()?;
         provider_rw.insert_account_for_hashing([(address, Some(account_a.clone()))])?;
         provider_rw.insert_storage_for_hashing([(
-            address,
+            account_key(&address),
             [StorageEntry { key: slot_key, value: value_a }],
         )])?;
         provider_rw.commit()?;

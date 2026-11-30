@@ -650,7 +650,9 @@ mod tests {
         tables,
         transaction::DbTxMut,
     };
-    use reth_primitives_traits::{Account, HashedStorageEntry, StorageEntry};
+    use reth_primitives_traits::{
+        account_key, Account, HashedStorageEntry, StorageEntry, WordIndex,
+    };
     use reth_provider::{
         test_utils::create_test_provider_factory, BlockWriter, StaticFileProviderFactory,
         StaticFileSegment, StaticFileWriter,
@@ -689,8 +691,8 @@ mod tests {
         Account { balance: U256::from(balance), ..Default::default() }
     }
 
-    fn test_storage(slot: u64, value: u64) -> StorageEntry {
-        StorageEntry { key: U256::from(slot), value: U256::from(value) }
+    fn test_storage(slot: WordIndex, value: u64) -> StorageEntry {
+        StorageEntry { key: slot, value: U256::from(value) }
     }
 
     fn seed_headers(
@@ -1023,7 +1025,7 @@ mod tests {
         let provider = factory.provider_rw().unwrap();
         provider.save_stage_checkpoint(StageId::Finish, StageCheckpoint::new(2)).unwrap();
         let address = Address::with_last_byte(1);
-        let hashed_address = keccak256(address);
+        let hashed_address = keccak256(account_key(&address).to_be_bytes());
         provider
             .tx_ref()
             .put::<tables::AccountChangeSets>(1, AccountBeforeTx { address, info: None })
@@ -1041,14 +1043,14 @@ mod tests {
             provider
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
-                    BlockNumberAddress((1, address)),
+                    BlockNumberAddress((1, account_key(&address))),
                     test_storage(slot, 0),
                 )
                 .unwrap();
             provider
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
-                    BlockNumberAddress((2, address)),
+                    BlockNumberAddress((2, account_key(&address))),
                     test_storage(slot, 1),
                 )
                 .unwrap();
@@ -1180,8 +1182,9 @@ mod tests {
         let provider = factory.provider_rw().unwrap();
         let address = Address::with_last_byte(1);
         let hashed_address = keccak256(address);
-        let slot1 = U256::from(1);
-        let slot2 = B256::with_last_byte(2);
+        let hashed_id = keccak256(account_key(&address).to_be_bytes());
+        let slot1: WordIndex = 1;
+        let slot2: WordIndex = 2;
         let account1 = test_account(10);
         let account2 = test_account(20);
         let account3 = test_account(30);
@@ -1190,15 +1193,15 @@ mod tests {
         provider
             .tx_ref()
             .put::<tables::HashedStorages>(
-                hashed_address,
-                HashedStorageEntry { key: keccak256(B256::from(slot1)), value: U256::from(25) },
+                hashed_id,
+                HashedStorageEntry { key: keccak256(slot1.to_be_bytes()), value: U256::from(25) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::HashedStorages>(
-                hashed_address,
-                HashedStorageEntry { key: keccak256(slot2), value: U256::from(20) },
+                hashed_id,
+                HashedStorageEntry { key: keccak256(slot2.to_be_bytes()), value: U256::from(20) },
             )
             .unwrap();
 
@@ -1217,23 +1220,29 @@ mod tests {
 
         provider
             .tx_ref()
-            .put::<tables::StorageChangeSets>(BlockNumberAddress((1, address)), test_storage(1, 0))
-            .unwrap();
-        provider
-            .tx_ref()
-            .put::<tables::StorageChangeSets>(BlockNumberAddress((1, address)), test_storage(2, 0))
+            .put::<tables::StorageChangeSets>(
+                BlockNumberAddress((1, account_key(&address))),
+                test_storage(1, 0),
+            )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((2, address)),
+                BlockNumberAddress((1, account_key(&address))),
+                test_storage(2, 0),
+            )
+            .unwrap();
+        provider
+            .tx_ref()
+            .put::<tables::StorageChangeSets>(
+                BlockNumberAddress((2, account_key(&address))),
                 StorageEntry { key: slot1, value: U256::from(10) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((3, address)),
+                BlockNumberAddress((3, account_key(&address))),
                 StorageEntry { key: slot1, value: U256::from(15) },
             )
             .unwrap();
@@ -1256,7 +1265,7 @@ mod tests {
             3,
         )
         .unwrap();
-        assert!(actual.storage_tries_ref().get(&hashed_address).is_none());
+        assert!(actual.storage_tries_ref().get(&hashed_id).is_none());
 
         let cache = ChangesetCache::new();
         let overlay_manager = OverlayManager::<reth_ethereum_primitives::EthPrimitives>::default();
@@ -1301,8 +1310,8 @@ mod tests {
 
         let provider = factory.provider_rw().unwrap();
         let address = Address::with_last_byte(1);
-        let slot1 = U256::from(1);
-        let slot2 = U256::from(2);
+        let slot1: WordIndex = 1;
+        let slot2: WordIndex = 2;
         let account1 = test_account(10);
         let account2 = test_account(20);
 
@@ -1321,30 +1330,36 @@ mod tests {
 
         provider
             .tx_ref()
-            .put::<tables::StorageChangeSets>(BlockNumberAddress((1, address)), test_storage(1, 0))
-            .unwrap();
-        provider
-            .tx_ref()
-            .put::<tables::StorageChangeSets>(BlockNumberAddress((1, address)), test_storage(2, 0))
+            .put::<tables::StorageChangeSets>(
+                BlockNumberAddress((1, account_key(&address))),
+                test_storage(1, 0),
+            )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((2, address)),
+                BlockNumberAddress((1, account_key(&address))),
+                test_storage(2, 0),
+            )
+            .unwrap();
+        provider
+            .tx_ref()
+            .put::<tables::StorageChangeSets>(
+                BlockNumberAddress((2, account_key(&address))),
                 StorageEntry { key: slot1, value: U256::from(10) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((3, address)),
+                BlockNumberAddress((3, account_key(&address))),
                 StorageEntry { key: slot1, value: U256::from(15) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((3, address)),
+                BlockNumberAddress((3, account_key(&address))),
                 StorageEntry { key: slot2, value: U256::from(20) },
             )
             .unwrap();

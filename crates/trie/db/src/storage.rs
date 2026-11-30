@@ -120,7 +120,7 @@ mod tests {
         tables,
         transaction::DbTxMut,
     };
-    use reth_primitives_traits::StorageEntry;
+    use reth_primitives_traits::{account_key, StorageEntry, WordIndex};
     use reth_provider::{
         test_utils::create_test_provider_factory, StaticFileProviderFactory, StaticFileSegment,
         StaticFileWriter, StorageSettingsCache,
@@ -164,37 +164,37 @@ mod tests {
         assert!(!provider.cached_storage_settings().use_hashed_state());
 
         let address = Address::with_last_byte(42);
-        let slot1 = U256::from(100);
-        let slot2 = U256::from(200);
+        let slot1: WordIndex = 100;
+        let slot2: WordIndex = 200;
 
         append_headers_to_static_files(&factory, 5);
 
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((1, address)),
+                BlockNumberAddress((1, account_key(&address))),
                 StorageEntry { key: slot1, value: U256::from(10) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((2, address)),
+                BlockNumberAddress((2, account_key(&address))),
                 StorageEntry { key: slot2, value: U256::from(20) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::StorageChangeSets>(
-                BlockNumberAddress((3, address)),
+                BlockNumberAddress((3, account_key(&address))),
                 StorageEntry { key: slot1, value: U256::from(999) },
             )
             .unwrap();
 
         let result = hashed_storage_from_reverts_with_provider(&*provider, address, 1).unwrap();
 
-        let hashed_slot1 = keccak256(B256::from(slot1));
-        let hashed_slot2 = keccak256(B256::from(slot2));
+        let hashed_slot1 = keccak256(slot1.to_be_bytes());
+        let hashed_slot2 = keccak256(slot2.to_be_bytes());
 
         assert_eq!(result.storage.len(), 2);
         assert_eq!(result.storage.get(&hashed_slot1), Some(&U256::from(10)));
@@ -212,10 +212,10 @@ mod tests {
         assert!(provider.cached_storage_settings().is_v2());
 
         let address = Address::with_last_byte(42);
-        let plain_slot1 = U256::from(100);
-        let plain_slot2 = U256::from(200);
-        let hashed_slot1 = keccak256(B256::from(plain_slot1));
-        let hashed_slot2 = keccak256(B256::from(plain_slot2));
+        let plain_slot1: WordIndex = 100;
+        let plain_slot2: WordIndex = 200;
+        let hashed_slot1 = keccak256(plain_slot1.to_be_bytes());
+        let hashed_slot2 = keccak256(plain_slot2.to_be_bytes());
 
         append_headers_to_static_files(&factory, 5);
 
@@ -223,9 +223,30 @@ mod tests {
             &factory,
             vec![
                 (0, vec![]),
-                (1, vec![StorageBeforeTx { address, key: plain_slot1, value: U256::from(10) }]),
-                (2, vec![StorageBeforeTx { address, key: plain_slot2, value: U256::from(20) }]),
-                (3, vec![StorageBeforeTx { address, key: plain_slot1, value: U256::from(999) }]),
+                (
+                    1,
+                    vec![StorageBeforeTx {
+                        address: account_key(&address),
+                        key: plain_slot1,
+                        value: U256::from(10),
+                    }],
+                ),
+                (
+                    2,
+                    vec![StorageBeforeTx {
+                        address: account_key(&address),
+                        key: plain_slot2,
+                        value: U256::from(20),
+                    }],
+                ),
+                (
+                    3,
+                    vec![StorageBeforeTx {
+                        address: account_key(&address),
+                        key: plain_slot1,
+                        value: U256::from(999),
+                    }],
+                ),
             ],
         );
 

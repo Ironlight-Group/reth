@@ -1187,8 +1187,8 @@ mod tests {
 
         // Prewarm populates cache with fork-specific state (ancestor data for block 2).
         // Since ExecutionCache uses Arc<Inner>, this data is shared with the stored original.
-        let fork_addr = Address::repeat_byte(0xBB);
-        let fork_key = U256::from_be_bytes([0xCC; 32]);
+        let fork_addr = 0xBBBB_BBBB;
+        let fork_key = 0xCCCC_CCCC;
         prewarm_cache.cache().insert_storage(fork_addr, fork_key, Some(U256::from(999)));
 
         // While prewarm holds the clone, the cache handle count > 1 so the cache is in use.

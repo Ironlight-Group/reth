@@ -197,10 +197,13 @@ mod tests {
             let Some(info) = info else { continue };
             let hashed_address = keccak256(address);
             state.0.insert(hashed_address, Account::from(info));
-            if let Some(storage) = db.cache.storage.get(address) {
+            if let Some(storage) =
+                db.cache.storage.get(&reth_primitives_traits::account_key(address))
+            {
                 for (slot, value) in &storage.slots {
                     if !value.is_zero() {
-                        state.1.insert((hashed_address, keccak256(B256::from(*slot))), *value);
+                        let slot = B256::from(alloy_primitives::U256::from(*slot));
+                        state.1.insert((hashed_address, keccak256(slot)), *value);
                     }
                 }
             }

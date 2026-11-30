@@ -1287,6 +1287,7 @@ mod tests {
     use super::*;
     use alloy_primitives::{map::HashMap, U256};
     use evm2::evm::AccountInfo;
+    use reth_primitives_traits::account_key;
     use reth_provider::test_utils::{ExtendedAccount, MockEthProvider};
     use reth_storage_api::StateProvider;
     use reth_trie_common::bundle_state::{AccountStatus, BundleAccount, StorageSlot};
@@ -1294,7 +1295,7 @@ mod tests {
     #[test]
     fn test_empty_storage_cached_state_provider() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random().0);
+        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
         let account = ExtendedAccount::new(0, U256::ZERO);
 
         let provider = MockEthProvider::default();
@@ -1307,7 +1308,7 @@ mod tests {
             Some(CachedStateMetrics::zeroed(CachedStateMetricsSource::Test)),
         );
 
-        let res = state_provider.storage(address, storage_key);
+        let res = state_provider.storage(account_key(&address), storage_key);
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), None);
     }
@@ -1315,7 +1316,7 @@ mod tests {
     #[test]
     fn test_uncached_storage_cached_state_provider() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random().0);
+        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
         let storage_value = U256::ONE;
         let account =
             ExtendedAccount::new(0, U256::ZERO).extend_storage(vec![(storage_key, storage_value)]);
@@ -1330,7 +1331,7 @@ mod tests {
             Some(CachedStateMetrics::zeroed(CachedStateMetricsSource::Test)),
         );
 
-        let res = state_provider.storage(address, storage_key);
+        let res = state_provider.storage(account_key(&address), storage_key);
         assert!(res.is_ok());
         assert_eq!(res.unwrap(), Some(storage_value));
     }
@@ -1338,27 +1339,31 @@ mod tests {
     #[test]
     fn test_get_storage_populated() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random().0);
+        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
         let storage_value = U256::ONE;
 
         let caches = ExecutionCache::new(1000);
-        caches.insert_storage(address, storage_key, Some(storage_value));
+        caches.insert_storage(account_key(&address), storage_key, Some(storage_value));
 
-        let result = caches
-            .get_or_try_insert_storage_with(address, storage_key, || Ok::<_, ()>(U256::from(999)));
+        let result =
+            caches.get_or_try_insert_storage_with(account_key(&address), storage_key, || {
+                Ok::<_, ()>(U256::from(999))
+            });
         assert_eq!(result.unwrap(), CachedStatus::Cached(storage_value));
     }
 
     #[test]
     fn test_get_storage_empty() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random().0);
+        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
 
         let caches = ExecutionCache::new(1000);
-        caches.insert_storage(address, storage_key, None);
+        caches.insert_storage(account_key(&address), storage_key, None);
 
-        let result = caches
-            .get_or_try_insert_storage_with(address, storage_key, || Ok::<_, ()>(U256::from(999)));
+        let result =
+            caches.get_or_try_insert_storage_with(account_key(&address), storage_key, || {
+                Ok::<_, ()>(U256::from(999))
+            });
         assert_eq!(result.unwrap(), CachedStatus::Cached(U256::ZERO));
     }
 
@@ -1403,10 +1408,10 @@ mod tests {
 
             let addr1 = Address::random();
             let addr2 = Address::random();
-            let storage_key = WordIndex::from_be_bytes(B256::random().0);
+            let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
             caches.insert_account(addr1, Some(Account::default()));
             caches.insert_account(addr2, Some(Account::default()));
-            caches.insert_storage(addr1, storage_key, Some(U256::from(42)));
+            caches.insert_storage(account_key(&addr1), storage_key, Some(U256::from(42)));
 
             let bundle = BundleState {
                 state: HashMap::from_iter([(
@@ -1430,7 +1435,10 @@ mod tests {
 
             assert!(caches.0.account_cache.get(&addr1).is_none());
             assert!(caches.0.account_cache.get(&addr2).is_some());
-            assert_eq!(caches.0.storage_cache.get(&(addr1, storage_key)), Some(U256::from(42)));
+            assert_eq!(
+                caches.0.storage_cache.get(&(account_key(&addr1), storage_key)),
+                Some(U256::from(42))
+            );
         }
     }
 
@@ -1439,16 +1447,16 @@ mod tests {
         let caches = ExecutionCache::new(1000);
         let addr = Address::random();
         let other_addr = Address::random();
-        let key = U256::from(1);
-        let other_key = U256::from(2);
+        let key: WordIndex = 1;
+        let other_key: WordIndex = 2;
         let provider = MockEthProvider::default();
         provider.extend_accounts(vec![(addr, ExtendedAccount::new(0, U256::from(100)))]);
         let state_provider =
             CachedStateProvider::new_prewarm(provider.into_evm_state_provider(), caches.clone());
-        assert_eq!(state_provider.storage(addr, key).unwrap(), None);
-        assert_eq!(caches.0.storage_cache.get(&(addr, key)), Some(U256::ZERO));
+        assert_eq!(state_provider.storage(account_key(&addr), key).unwrap(), None);
+        assert_eq!(caches.0.storage_cache.get(&(account_key(&addr), key)), Some(U256::ZERO));
         drop(state_provider);
-        caches.insert_storage(other_addr, other_key, Some(U256::from(42)));
+        caches.insert_storage(account_key(&other_addr), other_key, Some(U256::from(42)));
 
         let current_info =
             AccountInfo { nonce: 1, code_hash: B256::random(), ..Default::default() };
@@ -1466,20 +1474,20 @@ mod tests {
                 ),
             )]),
             storage: HashMap::from_iter([(
-                addr,
-                HashMap::from_iter([(
-                    U256::from(1),
-                    StorageSlot::new_changed(U256::ZERO, U256::from(7)),
-                )]),
+                account_key(&addr),
+                HashMap::from_iter([(1, StorageSlot::new_changed(U256::ZERO, U256::from(7)))]),
             )]),
             ..Default::default()
         };
 
         assert!(caches.insert_state(&bundle).is_ok());
-        assert_eq!(caches.0.storage_cache.get(&(addr, key)), Some(U256::from(7)));
+        assert_eq!(caches.0.storage_cache.get(&(account_key(&addr), key)), Some(U256::from(7)));
         let cached_account = caches.0.account_cache.get(&addr).flatten().unwrap();
         assert_eq!(cached_account.bytecode_hash, Some(current_info.code_hash));
-        assert_eq!(caches.0.storage_cache.get(&(other_addr, other_key)), Some(U256::from(42)));
+        assert_eq!(
+            caches.0.storage_cache.get(&(account_key(&other_addr), other_key)),
+            Some(U256::from(42))
+        );
     }
 
     #[test]

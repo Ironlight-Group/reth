@@ -787,8 +787,11 @@ mod tests {
         let execution_outcome1: ExecutionOutcome = ExecutionOutcome::new(
             BundleState::new(
                 vec![(Address::repeat_byte(2), None, Some(AccountInfo::default()))],
-                Vec::<(Address, Vec<_>)>::new(),
-                vec![(vec![(Address::repeat_byte(2), None)], Vec::<(Address, Vec<_>)>::new())],
+                Vec::<(reth_primitives_traits::AccountKey, Vec<_>)>::new(),
+                vec![(
+                    vec![(Address::repeat_byte(2), None)],
+                    Vec::<(reth_primitives_traits::AccountKey, Vec<_>)>::new(),
+                )],
                 vec![],
             ),
             vec![vec![]],
@@ -799,8 +802,11 @@ mod tests {
         let execution_outcome2 = ExecutionOutcome::new(
             BundleState::new(
                 vec![(Address::repeat_byte(3), None, Some(AccountInfo::default()))],
-                Vec::<(Address, Vec<_>)>::new(),
-                vec![(vec![(Address::repeat_byte(3), None)], Vec::<(Address, Vec<_>)>::new())],
+                Vec::<(reth_primitives_traits::AccountKey, Vec<_>)>::new(),
+                vec![(
+                    vec![(Address::repeat_byte(3), None)],
+                    Vec::<(reth_primitives_traits::AccountKey, Vec<_>)>::new(),
+                )],
                 vec![],
             ),
             vec![vec![]],

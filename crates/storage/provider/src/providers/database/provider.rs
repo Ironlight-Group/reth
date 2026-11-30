@@ -14,14 +14,14 @@ use crate::{
         AccountExtReader, BlockSource, ChangeSetReader, ReceiptProvider, StageCheckpointWriter,
     },
     AccountReader, BlockBodyWriter, BlockExecutionWriter, BlockHashReader, BlockNumReader,
-    BlockReader, BlockWriter, BundleStateInit, BundleStorageInit, ChainStateBlockReader, ChainStateBlockWriter,
-    DBProvider, DbTxProvider, EitherReader, EitherWriter, EitherWriterDestination, HashingWriter,
-    HeaderProvider, HeaderSyncGapProvider, HistoryWriter, LatestStateProviderRef,
-    OriginalValuesKnown, PersistenceFrontiers, ProviderError, PruneCheckpointReader,
-    PruneCheckpointWriter, RawRocksDBBatch, RevertsInit, RocksBatchArg, RocksDBProviderFactory,
-    StageCheckpointReader, StateWriter, StaticFileProviderFactory, StatsReader, StorageReader,
-    StorageTrieWriter, TransactionVariant, TransactionsProvider, TransactionsProviderExt,
-    TrieWriter,
+    BlockReader, BlockWriter, BundleStateInit, BundleStorageInit, ChainStateBlockReader,
+    ChainStateBlockWriter, DBProvider, DbTxProvider, EitherReader, EitherWriter,
+    EitherWriterDestination, HashingWriter, HeaderProvider, HeaderSyncGapProvider, HistoryWriter,
+    LatestStateProviderRef, OriginalValuesKnown, PersistenceFrontiers, ProviderError,
+    PruneCheckpointReader, PruneCheckpointWriter, RawRocksDBBatch, RevertsInit, RocksBatchArg,
+    RocksDBProviderFactory, StageCheckpointReader, StateWriter, StaticFileProviderFactory,
+    StatsReader, StorageReader, StorageTrieWriter, TransactionVariant, TransactionsProvider,
+    TransactionsProviderExt, TrieWriter,
 };
 use alloy_consensus::{
     transaction::{SignerRecoverable, TransactionMeta, TxHashRef},
@@ -4197,8 +4197,8 @@ mod tests {
     use reth_chain_state::{test_utils::TestBlockBuilder, ExecutedBlock};
     use reth_db_api::models::{SnapAttempt, StorageSettings};
     use reth_ethereum_primitives::Receipt;
-    use reth_execution_types::{AccountRevertInit, BlockExecutionOutput, BlockExecutionResult};
-    use reth_primitives_traits::SealedBlock;
+    use reth_execution_types::{BlockExecutionOutput, BlockExecutionResult, BlockRevertsInit};
+    use reth_primitives_traits::{account_key, SealedBlock};
     use reth_storage_api::{DatabaseProviderFactory, DurableBlockReader, MetadataWriter};
     use reth_testing_utils::generators::{self, random_block, BlockParams};
     use reth_trie::{
@@ -5142,8 +5142,8 @@ mod tests {
             provider
                 .tx_ref()
                 .put::<tables::StorageChangeSets>(
-                    BlockNumberAddress((9, address)),
-                    StorageEntry { key: U256::from(slot), value: U256::from(1) },
+                    BlockNumberAddress((9, account_key(&address))),
+                    StorageEntry { key: slot, value: U256::from(1) },
                 )
                 .unwrap();
         }
@@ -5336,10 +5336,10 @@ mod tests {
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::random();
-        let hashed_address = keccak256(address);
+        let hashed_address = keccak256(account_key(&address).to_be_bytes());
 
-        let plain_slot = U256::from_be_bytes(B256::random().0);
-        let hashed_slot = keccak256(B256::from(plain_slot));
+        let plain_slot: WordIndex = rand::random();
+        let hashed_slot = keccak256(plain_slot.to_be_bytes());
 
         let current_value = U256::from(100);
         let old_value = U256::from(42);
@@ -5353,7 +5353,7 @@ mod tests {
             .unwrap();
 
         let changesets = vec![(
-            BlockNumberAddress((1, address)),
+            BlockNumberAddress((1, account_key(&address))),
             StorageEntry { key: plain_slot, value: old_value },
         )];
 
@@ -5380,9 +5380,9 @@ mod tests {
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::with_last_byte(1);
-        let hashed_address = keccak256(address);
-        let slot = U256::from(5);
-        let slot_key = B256::from(slot);
+        let hashed_address = keccak256(account_key(&address).to_be_bytes());
+        let slot: WordIndex = 5;
+        let slot_key = slot.to_be_bytes();
         let hashed_slot = keccak256(slot_key);
 
         let mut rng = generators::rng();
@@ -5407,27 +5407,33 @@ mod tests {
         let provider_rw = factory.provider_rw().unwrap();
 
         let mut state_init: BundleStateInit = AddressMap::default();
-        let mut storage_map = alloy_primitives::map::U256Map::default();
-        storage_map.insert(slot, (U256::ZERO, U256::from(10)));
         state_init.insert(
             address,
-            (
-                Some(Account::default()),
-                Some(Account { nonce: 1, ..Default::default() }),
-                storage_map,
-            ),
+            (Some(Account::default()), Some(Account { nonce: 1, ..Default::default() })),
         );
+        let mut storage_init = BundleStorageInit::default();
+        storage_init
+            .entry(account_key(&address))
+            .or_default()
+            .insert(slot, (U256::ZERO, U256::from(10)));
 
         let mut reverts_init: RevertsInit = HashMap::default();
-        let mut block_reverts: AddressMap<AccountRevertInit> = AddressMap::default();
-        block_reverts.insert(
-            address,
-            (Some(Some(Account::default())), vec![StorageEntry { key: slot, value: U256::ZERO }]),
-        );
+        let mut block_reverts = BlockRevertsInit::default();
+        block_reverts.accounts.insert(address, Some(Account::default()));
+        block_reverts
+            .storage
+            .insert(account_key(&address), vec![StorageEntry { key: slot, value: U256::ZERO }]);
         reverts_init.insert(1, block_reverts);
 
-        let execution_outcome =
-            ExecutionOutcome::new_init(state_init, reverts_init, [], vec![vec![]], 1, vec![]);
+        let execution_outcome = ExecutionOutcome::new_init(
+            state_init,
+            storage_init,
+            reverts_init,
+            [],
+            vec![vec![]],
+            1,
+            vec![],
+        );
 
         provider_rw
             .write_state(
@@ -5459,7 +5465,7 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot)
+            .seek_by_key_subkey(account_key(&address), slot)
             .unwrap()
             .unwrap();
         assert_eq!(storage_entry.key, slot);
@@ -5489,7 +5495,7 @@ mod tests {
             .tx
             .cursor_read::<tables::StorageChangeSets>()
             .unwrap()
-            .walk(Some(BlockNumberAddress((1, address))))
+            .walk(Some(BlockNumberAddress((1, account_key(&address)))))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
@@ -5512,7 +5518,7 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot)
+            .seek_by_key_subkey(account_key(&address), slot)
             .unwrap();
         assert!(storage_gone.is_none() || storage_gone.unwrap().key != slot);
 
@@ -5530,7 +5536,7 @@ mod tests {
             .tx
             .cursor_read::<tables::StorageChangeSets>()
             .unwrap()
-            .walk(Some(BlockNumberAddress((1, address))))
+            .walk(Some(BlockNumberAddress((1, account_key(&address)))))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
@@ -5545,10 +5551,10 @@ mod tests {
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::random();
-        let hashed_address = keccak256(address);
+        let hashed_address = keccak256(account_key(&address).to_be_bytes());
 
-        let plain_slot = U256::from_be_bytes(B256::random().0);
-        let hashed_slot = keccak256(B256::from(plain_slot));
+        let plain_slot: WordIndex = rand::random();
+        let hashed_slot = keccak256(plain_slot.to_be_bytes());
 
         let current_value = U256::from(100);
         let old_value = U256::from(42);
@@ -5562,7 +5568,7 @@ mod tests {
             .unwrap();
 
         let changesets = vec![(
-            BlockNumberAddress((1, address)),
+            BlockNumberAddress((1, account_key(&address))),
             StorageEntry { key: plain_slot, value: old_value },
         )];
 
@@ -5589,9 +5595,9 @@ mod tests {
         factory.set_storage_settings_cache(StorageSettings::v2());
 
         let address = Address::with_last_byte(1);
-        let slot = U256::from(5);
-        let slot_key = B256::from(slot);
-        let hashed_address = keccak256(address);
+        let slot: WordIndex = 5;
+        let slot_key = slot.to_be_bytes();
+        let hashed_address = keccak256(account_key(&address).to_be_bytes());
         let hashed_slot = keccak256(slot_key);
 
         {
@@ -5619,9 +5625,12 @@ mod tests {
                 address,
                 AccountInfo { nonce: 1, balance: U256::from(10), ..Default::default() },
             )
-            .state_storage(address, HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]))
+            .state_storage(
+                account_key(&address),
+                HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]),
+            )
             .revert_account_info(1, address, Some(None))
-            .revert_storage(1, address, vec![(slot, U256::ZERO)])
+            .revert_storage(1, account_key(&address), vec![(slot, U256::ZERO)])
             .build();
 
         let execution_outcome = ExecutionOutcome::new(bundle.clone(), vec![vec![]], 1, Vec::new());
@@ -5661,7 +5670,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             plain_storage_entries,
-            vec![(address, StorageEntry { key: slot, value: U256::from(10) })]
+            vec![(account_key(&address), StorageEntry { key: slot, value: U256::from(10) })]
         );
 
         let hashed_entry = provider_rw
@@ -5693,7 +5702,7 @@ mod tests {
     }
 
     fn run_save_blocks_and_verify(mode: StorageMode) {
-        use alloy_primitives::map::{FbBuildHasher, HashMap};
+        use alloy_primitives::map::HashMap;
 
         let factory = create_test_provider_factory();
 
@@ -5745,25 +5754,24 @@ mod tests {
                     ..Default::default()
                 };
 
-                let storage: HashMap<U256, (U256, U256), FbBuildHasher<32>> = (1..=
-                    slots_per_account as u64)
+                let storage: HashMap<WordIndex, (U256, U256)> = (1..=slots_per_account as u64)
                     .map(|s| {
                         (
-                            U256::from(s + acct_idx as u64 * 100),
+                            (s + acct_idx as u64 * 100) as WordIndex,
                             (U256::ZERO, U256::from(block_num * 1000 + s)),
                         )
                     })
                     .collect();
 
-                let revert_storage: Vec<(U256, U256)> = (1..=slots_per_account as u64)
-                    .map(|s| (U256::from(s + acct_idx as u64 * 100), U256::ZERO))
+                let revert_storage: Vec<(WordIndex, U256)> = (1..=slots_per_account as u64)
+                    .map(|s| ((s + acct_idx as u64 * 100) as WordIndex, U256::ZERO))
                     .collect();
 
                 builder = builder
                     .state_present_account_info(address, info)
                     .revert_account_info(block_num, address, Some(None))
-                    .state_storage(address, storage)
-                    .revert_storage(block_num, address, revert_storage);
+                    .state_storage(account_key(&address), storage)
+                    .revert_storage(block_num, account_key(&address), revert_storage);
             }
 
             let bundle = builder.build();
@@ -5813,6 +5821,7 @@ mod tests {
             for acct_idx in 0..accounts_per_block {
                 let address = Address::with_last_byte((block_num * 10 + acct_idx as u64) as u8);
                 let hashed_address = keccak256(address);
+                let hashed_id = keccak256(account_key(&address).to_be_bytes());
 
                 let ha_entry = provider
                     .tx_ref()
@@ -5826,15 +5835,14 @@ mod tests {
                 );
 
                 for s in 1..=slots_per_account as u64 {
-                    let slot = U256::from(s + acct_idx as u64 * 100);
-                    let slot_key = B256::from(slot);
-                    let hashed_slot = keccak256(slot_key);
+                    let slot = (s + acct_idx as u64 * 100) as WordIndex;
+                    let hashed_slot = keccak256(slot.to_be_bytes());
 
                     let hs_entry = provider
                         .tx_ref()
                         .cursor_dup_read::<tables::HashedStorages>()
                         .unwrap()
-                        .seek_by_key_subkey(hashed_address, hashed_slot)
+                        .seek_by_key_subkey(hashed_id, hashed_slot)
                         .unwrap();
                     assert!(
                         hs_entry.is_some(),
@@ -5886,8 +5894,8 @@ mod tests {
 
                 for (_, entry) in &storage_cs {
                     assert!(
-                        B256::from(entry.key) != keccak256(B256::from(entry.key)),
-                        "v2: static file storage changeset should have plain slot keys"
+                        (1..=slots_per_account as u64).contains(&(entry.key as u64 % 100)),
+                        "v2: static file storage changeset should have the written word indexes"
                     );
                 }
             }
@@ -5903,8 +5911,9 @@ mod tests {
                     );
 
                     for s in 1..=slots_per_account as u64 {
-                        let slot = U256::from(s + acct_idx as u64 * 100);
-                        let shards = rocksdb.storage_history_shards(address, slot).unwrap();
+                        let slot = (s + acct_idx as u64 * 100) as WordIndex;
+                        let shards =
+                            rocksdb.storage_history_shards(account_key(&address), slot).unwrap();
                         assert!(
                             !shards.is_empty(),
                             "v2: RocksDB StoragesHistory missing for block {block_num} acct {acct_idx} slot {s}"
@@ -5937,10 +5946,9 @@ mod tests {
                 );
 
                 for (_, entry) in &storage_entries {
-                    let slot_key = B256::from(entry.key);
                     assert!(
-                        slot_key != keccak256(slot_key),
-                        "v1: storage changeset keys should be plain (not hashed)"
+                        (1..=slots_per_account as u64).contains(&(entry.key as u64 % 100)),
+                        "v1: storage changeset keys should be the written word indexes"
                     );
                 }
             }
@@ -5973,7 +5981,7 @@ mod tests {
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::with_last_byte(1);
-        let slot = U256::from(5);
+        let slot: WordIndex = 5;
 
         {
             let sf = factory.static_file_provider();
@@ -6025,9 +6033,12 @@ mod tests {
                 address,
                 AccountInfo { nonce: 1, balance: U256::from(10), ..Default::default() },
             )
-            .state_storage(address, HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]))
+            .state_storage(
+                account_key(&address),
+                HashMap::from_iter([(slot, (U256::ZERO, U256::from(10)))]),
+            )
             .revert_account_info(1, address, Some(None))
-            .revert_storage(1, address, vec![(slot, U256::ZERO)])
+            .revert_storage(1, account_key(&address), vec![(slot, U256::ZERO)])
             .build();
 
         let execution_outcome = ExecutionOutcome::new(bundle, vec![vec![]], 1, Vec::new());
@@ -6058,7 +6069,7 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot)
+            .seek_by_key_subkey(account_key(&address), slot)
             .unwrap()
             .unwrap();
         assert_eq!(plain_entry.key, slot);
@@ -6094,7 +6105,7 @@ mod tests {
             .tx
             .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(address, slot)
+            .seek_by_key_subkey(account_key(&address), slot)
             .unwrap();
         assert!(
             storage_gone.is_none() || storage_gone.unwrap().key != slot,
@@ -6114,15 +6125,17 @@ mod tests {
         factory.set_storage_settings_cache(StorageSettings::v2());
 
         let address = Address::with_last_byte(1);
-        let slot_key = U256::from(42);
+        let slot_key: WordIndex = 42;
 
         {
             let rocksdb = factory.rocksdb_provider();
             let mut batch = rocksdb.batch();
-            batch.append_storage_history_shard(address, slot_key, vec![3u64, 7, 10]).unwrap();
+            batch
+                .append_storage_history_shard(account_key(&address), slot_key, vec![3u64, 7, 10])
+                .unwrap();
             batch.commit().unwrap();
 
-            let shards = rocksdb.storage_history_shards(address, slot_key).unwrap();
+            let shards = rocksdb.storage_history_shards(account_key(&address), slot_key).unwrap();
             assert!(!shards.is_empty(), "history should be written to rocksdb");
         }
 
@@ -6130,11 +6143,11 @@ mod tests {
 
         let changesets = vec![
             (
-                BlockNumberAddress((7, address)),
+                BlockNumberAddress((7, account_key(&address))),
                 StorageEntry { key: slot_key, value: U256::from(5) },
             ),
             (
-                BlockNumberAddress((10, address)),
+                BlockNumberAddress((10, account_key(&address))),
                 StorageEntry { key: slot_key, value: U256::from(8) },
             ),
         ];
@@ -6145,7 +6158,7 @@ mod tests {
         provider_rw.commit().unwrap();
 
         let rocksdb = factory.rocksdb_provider();
-        let shards = rocksdb.storage_history_shards(address, slot_key).unwrap();
+        let shards = rocksdb.storage_history_shards(account_key(&address), slot_key).unwrap();
 
         assert!(
             !shards.is_empty(),

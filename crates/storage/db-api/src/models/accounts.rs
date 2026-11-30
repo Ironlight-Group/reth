@@ -160,18 +160,17 @@ impl_fixed_arbitrary!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::address;
     use rand::{rng, Rng};
 
     #[test]
     fn test_block_number_address() {
         let num = 1u64;
-        let hash = address!("0xba5e000000000000000000000000000000000000");
-        let key = BlockNumberAddress((num, hash));
+        let account: AccountKey = 0xba5e_0001;
+        let key = BlockNumberAddress((num, account));
 
         let mut bytes = [0u8; BLOCK_NUMBER_ADDRESS_LEN];
         bytes[..BLOCK_NUMBER_SIZE].copy_from_slice(&num.to_be_bytes());
-        bytes[BLOCK_NUMBER_SIZE..].copy_from_slice(hash.as_slice());
+        bytes[BLOCK_NUMBER_SIZE..].copy_from_slice(&account.to_be_bytes());
 
         let encoded = Encode::encode(key);
         assert_eq!(encoded, bytes);
@@ -190,13 +189,13 @@ mod tests {
 
     #[test]
     fn test_address_storage_key() {
-        let storage_key = WordIndex::from_be_bytes(alloy_primitives::B256::random().0);
-        let address = address!("0xba5e000000000000000000000000000000000000");
-        let key = AddressStorageKey((address, storage_key));
+        let storage_key: WordIndex = rng().random();
+        let account: AccountKey = 0xba5e_0001;
+        let key = AddressStorageKey((account, storage_key));
 
         let mut bytes = [0u8; ACCOUNT_WORD_LEN];
-        bytes[..ACCOUNT_KEY_LEN].copy_from_slice(address.as_slice());
-        bytes[ACCOUNT_KEY_LEN..].copy_from_slice(&storage_key.to_be_bytes::<WORD_INDEX_LEN>());
+        bytes[..ACCOUNT_KEY_LEN].copy_from_slice(&account.to_be_bytes());
+        bytes[ACCOUNT_KEY_LEN..].copy_from_slice(&storage_key.to_be_bytes());
 
         let encoded = Encode::encode(key);
         assert_eq!(encoded, bytes);

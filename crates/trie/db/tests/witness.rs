@@ -9,7 +9,7 @@ use alloy_primitives::{
 use alloy_rlp::EMPTY_STRING_CODE;
 use reth_db::{cursor::DbCursorRW, tables};
 use reth_db_api::transaction::DbTxMut;
-use reth_primitives_traits::{Account, HashedStorageEntry, StorageEntry};
+use reth_primitives_traits::{account_key, Account, HashedStorageEntry, StorageEntry, WordIndex};
 use reth_provider::{test_utils::create_test_provider_factory, HashingWriter};
 use reth_storage_api::StorageSettingsCache;
 use reth_trie::{
@@ -123,13 +123,16 @@ fn includes_nodes_for_destroyed_storage_nodes() {
 
     let address = Address::random();
     let hashed_address = keccak256(address);
-    let slot = U256::from_be_bytes(B256::random().0);
-    let hashed_slot = keccak256(B256::from(slot));
+    let slot = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
+    let hashed_slot = keccak256(slot.to_be_bytes());
 
     // Insert account and slot into database
     provider.insert_account_for_hashing([(address, Some(Account::default()))]).unwrap();
     provider
-        .insert_storage_for_hashing([(address, [StorageEntry { key: slot, value: U256::ONE }])])
+        .insert_storage_for_hashing([(
+            account_key(&address),
+            [StorageEntry { key: slot, value: U256::ONE }],
+        )])
         .unwrap();
 
     reth_trie_db::with_adapter!(provider, |A| {
@@ -226,7 +229,7 @@ fn skips_storage_root_node_for_account_only_changes_in_canonical_mode() {
 
     let address = Address::random();
     let hashed_address = keccak256(address);
-    let slot = U256::from_be_bytes(B256::random().0);
+    let slot = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
 
     provider
         .insert_account_for_hashing([(
@@ -235,7 +238,10 @@ fn skips_storage_root_node_for_account_only_changes_in_canonical_mode() {
         )])
         .unwrap();
     provider
-        .insert_storage_for_hashing([(address, [StorageEntry { key: slot, value: U256::from(7) }])])
+        .insert_storage_for_hashing([(
+            account_key(&address),
+            [StorageEntry { key: slot, value: U256::from(7) }],
+        )])
         .unwrap();
 
     reth_trie_db::with_adapter!(provider, |A| {

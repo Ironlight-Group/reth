@@ -772,7 +772,7 @@ mod tests {
         tables_to_generic,
     };
     use reth_libmdbx::Error;
-    use reth_primitives_traits::{Account, StorageEntry};
+    use reth_primitives_traits::{account_key, Account, StorageEntry};
     use reth_storage_errors::db::{DatabaseWriteError, DatabaseWriteOperation};
     use tempfile::TempDir;
 
@@ -873,21 +873,21 @@ mod tests {
 
         let mut dup_cursor = tx.cursor_dup_write::<PlainStorageState>().unwrap();
 
-        let entry_0 = StorageEntry { key: U256::from(1), value: U256::ZERO };
-        let entry_1 = StorageEntry { key: U256::from(1), value: U256::ONE };
+        let entry_0 = StorageEntry { key: 1, value: U256::ZERO };
+        let entry_1 = StorageEntry { key: 1, value: U256::ONE };
 
-        dup_cursor.upsert(Address::with_last_byte(1), &entry_0).expect(ERROR_UPSERT);
-        dup_cursor.upsert(Address::with_last_byte(1), &entry_1).expect(ERROR_UPSERT);
+        dup_cursor.upsert(1, &entry_0).expect(ERROR_UPSERT);
+        dup_cursor.upsert(1, &entry_1).expect(ERROR_UPSERT);
 
         assert_eq!(
             dup_cursor.walk(None).unwrap().collect::<Result<Vec<_>, _>>().unwrap(),
-            vec![(Address::with_last_byte(1), entry_0), (Address::with_last_byte(1), entry_1),]
+            vec![(1, entry_0), (1, entry_1),]
         );
 
         let mut walker = dup_cursor.walk(None).unwrap();
         walker.delete_current().expect(ERROR_DEL);
 
-        assert_eq!(walker.next().unwrap().unwrap(), (Address::with_last_byte(1), entry_1));
+        assert_eq!(walker.next().unwrap().unwrap(), (1, entry_1));
 
         // Check the tx view - it correctly holds entry_1
         assert_eq!(
@@ -898,7 +898,7 @@ mod tests {
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap(),
             vec![
-                (Address::with_last_byte(1), entry_1), // This is ok - we removed entry_0
+                (1, entry_1), // This is ok - we removed entry_0
             ]
         );
 
@@ -1252,9 +1252,9 @@ mod tests {
         let tx = db.tx_mut().expect(ERROR_INIT_TX);
 
         let mut dup_cursor = tx.cursor_dup_write::<PlainStorageState>().unwrap();
-        let key = Address::random();
-        let subkey1 = U256::from_be_bytes(B256::random().0);
-        let subkey2 = U256::from_be_bytes(B256::random().0);
+        let key = 7;
+        let subkey1 = 1;
+        let subkey2 = 2;
 
         let entry1 = StorageEntry { key: subkey1, value: U256::ZERO };
         assert!(dup_cursor.insert(key, &entry1).is_ok());
@@ -1410,7 +1410,8 @@ mod tests {
         assert_eq!(cursor.seek_exact(key).unwrap(), Some((key, account)));
 
         let mut dup_cursor = tx.cursor_dup_write::<PlainStorageState>().unwrap();
-        let subkey = U256::from_be_bytes(B256::random().0);
+        let key = account_key(&key);
+        let subkey = 0x0506_0708;
 
         let value = U256::ONE;
         let entry1 = StorageEntry { key: subkey, value };
@@ -1531,18 +1532,18 @@ mod tests {
     #[test]
     fn db_dup_sort() {
         let (_tempdir, env) = create_test_db(DatabaseEnvKind::RW);
-        let key = address!("0xa2c122be93b0074270ebee7f6b7292c7deb45047");
+        let key = 0xa2c1_22be;
 
         // PUT (0,0)
         let value00 = StorageEntry::default();
         env.update(|tx| tx.put::<PlainStorageState>(key, value00).expect(ERROR_PUT)).unwrap();
 
         // PUT (2,2)
-        let value22 = StorageEntry { key: U256::from(2), value: U256::from(2) };
+        let value22 = StorageEntry { key: 2, value: U256::from(2) };
         env.update(|tx| tx.put::<PlainStorageState>(key, value22).expect(ERROR_PUT)).unwrap();
 
         // PUT (1,1)
-        let value11 = StorageEntry { key: U256::from(1), value: U256::ONE };
+        let value11 = StorageEntry { key: 1, value: U256::ONE };
         env.update(|tx| tx.put::<PlainStorageState>(key, value11).expect(ERROR_PUT)).unwrap();
 
         // Iterate with cursor
@@ -1560,7 +1561,7 @@ mod tests {
         {
             let tx = env.tx().expect(ERROR_INIT_TX);
             let mut cursor = tx.cursor_dup_read::<PlainStorageState>().unwrap();
-            let mut walker = cursor.walk_dup(Some(key), Some(U256::from(1))).unwrap();
+            let mut walker = cursor.walk_dup(Some(key), Some(1)).unwrap();
             assert_eq!(
                 (key, value11),
                 walker
@@ -1574,25 +1575,25 @@ mod tests {
     #[test]
     fn db_walk_dup_with_not_existing_key() {
         let (_tempdir, env) = create_test_db(DatabaseEnvKind::RW);
-        let key = address!("0xa2c122be93b0074270ebee7f6b7292c7deb45047");
+        let key = 0xa2c1_22be;
 
         // PUT (0,0)
         let value00 = StorageEntry::default();
         env.update(|tx| tx.put::<PlainStorageState>(key, value00).expect(ERROR_PUT)).unwrap();
 
         // PUT (2,2)
-        let value22 = StorageEntry { key: U256::from(2), value: U256::from(2) };
+        let value22 = StorageEntry { key: 2, value: U256::from(2) };
         env.update(|tx| tx.put::<PlainStorageState>(key, value22).expect(ERROR_PUT)).unwrap();
 
         // PUT (1,1)
-        let value11 = StorageEntry { key: U256::from(1), value: U256::ONE };
+        let value11 = StorageEntry { key: 1, value: U256::ONE };
         env.update(|tx| tx.put::<PlainStorageState>(key, value11).expect(ERROR_PUT)).unwrap();
 
         // Try to walk_dup with not existing key should immediately return None
         {
             let tx = env.tx().expect(ERROR_INIT_TX);
             let mut cursor = tx.cursor_dup_read::<PlainStorageState>().unwrap();
-            let not_existing_key = Address::ZERO;
+            let not_existing_key = 0;
             let mut walker = cursor.walk_dup(Some(not_existing_key), None).unwrap();
             assert!(walker.next().is_none());
         }
@@ -1601,19 +1602,19 @@ mod tests {
     #[test]
     fn db_iterate_over_all_dup_values() {
         let (_tempdir, env) = create_test_db(DatabaseEnvKind::RW);
-        let key1 = Address::repeat_byte(0x11);
-        let key2 = Address::repeat_byte(0x22);
+        let key1 = 0x1111_1111;
+        let key2 = 0x2222_2222;
 
         // PUT key1 (0,0)
         let value00 = StorageEntry::default();
         env.update(|tx| tx.put::<PlainStorageState>(key1, value00).expect(ERROR_PUT)).unwrap();
 
         // PUT key1 (1,1)
-        let value11 = StorageEntry { key: U256::from(1), value: U256::ONE };
+        let value11 = StorageEntry { key: 1, value: U256::ONE };
         env.update(|tx| tx.put::<PlainStorageState>(key1, value11).expect(ERROR_PUT)).unwrap();
 
         // PUT key2 (2,2)
-        let value22 = StorageEntry { key: U256::from(2), value: U256::from(2) };
+        let value22 = StorageEntry { key: 2, value: U256::from(2) };
         env.update(|tx| tx.put::<PlainStorageState>(key2, value22).expect(ERROR_PUT)).unwrap();
 
         // Iterate with walk_dup
@@ -1645,11 +1646,11 @@ mod tests {
     #[test]
     fn dup_value_with_same_subkey() {
         let (_tempdir, env) = create_test_db(DatabaseEnvKind::RW);
-        let key1 = Address::repeat_byte(0x11);
-        let key2 = Address::repeat_byte(0x22);
+        let key1 = 0x1111_1111;
+        let key2 = 0x2222_2222;
 
         // PUT key1 (0,1)
-        let value01 = StorageEntry { key: U256::from(0), value: U256::ONE };
+        let value01 = StorageEntry { key: 0, value: U256::ONE };
         env.update(|tx| tx.put::<PlainStorageState>(key1, value01).expect(ERROR_PUT)).unwrap();
 
         // PUT key1 (0,0)
@@ -1657,7 +1658,7 @@ mod tests {
         env.update(|tx| tx.put::<PlainStorageState>(key1, value00).expect(ERROR_PUT)).unwrap();
 
         // PUT key2 (2,2)
-        let value22 = StorageEntry { key: U256::from(2), value: U256::from(2) };
+        let value22 = StorageEntry { key: 2, value: U256::from(2) };
         env.update(|tx| tx.put::<PlainStorageState>(key2, value22).expect(ERROR_PUT)).unwrap();
 
         // Iterate with walk

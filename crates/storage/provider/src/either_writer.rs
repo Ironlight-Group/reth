@@ -1147,7 +1147,7 @@ mod rocksdb_tests {
         test_utils::create_test_provider_factory,
         RocksDBProviderFactory,
     };
-    use alloy_primitives::{Address, B256, U256};
+    use alloy_primitives::{Address, B256};
     use reth_db_api::{
         models::{storage_sharded_key::StorageShardedKey, IntegerList, ShardedKey},
         tables,
@@ -1275,8 +1275,8 @@ mod rocksdb_tests {
     fn test_rocksdb_batch_storage_history() {
         let (_temp_dir, provider) = create_rocksdb_provider();
 
-        let address = Address::random();
-        let storage_key = U256::from_be_bytes([1u8; 32]);
+        let address = 0x0102_0304;
+        let storage_key = 0x0101_0101;
         let key = StorageShardedKey::new(address, storage_key, 1000);
         let value = IntegerList::new([1, 5, 10, 50]).unwrap();
 
@@ -1291,7 +1291,7 @@ mod rocksdb_tests {
         assert_eq!(result, Some(value));
 
         // Test missing key
-        let missing_key = StorageShardedKey::new(Address::random(), U256::ZERO, 0);
+        let missing_key = StorageShardedKey::new(0x0506_0708, 0, 0);
         assert_eq!(tx.get::<tables::StoragesHistory>(missing_key).unwrap(), None);
     }
 
@@ -1342,8 +1342,8 @@ mod rocksdb_tests {
     fn test_rocksdb_batch_delete_storage_history() {
         let (_temp_dir, provider) = create_rocksdb_provider();
 
-        let address = Address::random();
-        let storage_key = U256::from_be_bytes([1u8; 32]);
+        let address = 0x0102_0304;
+        let storage_key = 0x0101_0101;
         let key = StorageShardedKey::new(address, storage_key, 1000);
         let value = IntegerList::new([1, 5, 10]).unwrap();
 
@@ -1495,8 +1495,8 @@ mod rocksdb_tests {
     /// asserting they produce identical results.
     fn run_storage_history_scenario(
         scenario_name: &str,
-        address: Address,
-        storage_key: U256,
+        address: AccountKey,
+        storage_key: WordIndex,
         shards: &[(BlockNumber, Vec<BlockNumber>)], // (shard_highest_block, blocks_in_shard)
         queries: &[HistoryQuery],
     ) {
@@ -1714,9 +1714,9 @@ mod rocksdb_tests {
     /// Tests storage history lookups across both MDBX and `RocksDB` backends.
     #[test]
     fn test_storage_history_info_both_backends() {
-        let address = Address::repeat_byte(0x42);
-        let storage_key = U256::from_be_bytes([0x01; 32]);
-        let other_storage_key = U256::from_be_bytes([0x02; 32]);
+        let address = 0x4242_4242;
+        let storage_key = 0x0101_0101;
+        let other_storage_key = 0x0202_0202;
 
         // Single shard with blocks [100, 200, 300]
         run_storage_history_scenario(

@@ -763,7 +763,9 @@ mod tests {
     use reth_ethereum_consensus::EthBeaconConsensus;
     use reth_ethereum_primitives::Block;
     use reth_evm_ethereum::EthEvmConfig;
-    use reth_primitives_traits::{Account, Block as _, Bytecode, SealedBlock, StorageEntry};
+    use reth_primitives_traits::{
+        account_key, Account, Block as _, Bytecode, SealedBlock, StorageEntry,
+    };
     use reth_provider::{
         test_utils::{create_test_provider_factory, create_test_provider_factory_with_chain_spec},
         AccountReader, BlockWriter, DatabaseProviderFactory, ReceiptProvider,
@@ -1058,8 +1060,8 @@ mod tests {
                 // assert storage
                 // Get on dupsort would return only first value. This is good enough for this test.
                 assert!(matches!(
-                    provider.tx_ref().get::<tables::PlainStorageState>(account1),
-                    Ok(Some(entry)) if entry.key == U256::from(1) && entry.value == U256::from(2)
+                    provider.tx_ref().get::<tables::PlainStorageState>(account_key(&account1)),
+                    Ok(Some(entry)) if entry.key == 1 && entry.value == U256::from(2)
                 ));
             }
 
@@ -1299,12 +1301,13 @@ mod tests {
             .put::<tables::Bytecodes>(code_hash, Bytecode::new_raw(code.into()))
             .unwrap();
         // Storage carries no account status, so these words outlive the destroyed account.
-        let destroyed_storage = [
-            StorageEntry { key: U256::ZERO, value: U256::ZERO },
-            StorageEntry { key: U256::from(1), value: U256::ONE },
-        ];
+        let destroyed_storage =
+            [StorageEntry { key: 0, value: U256::ZERO }, StorageEntry { key: 1, value: U256::ONE }];
         for entry in destroyed_storage {
-            provider.tx_ref().put::<tables::PlainStorageState>(destroyed_address, entry).unwrap();
+            provider
+                .tx_ref()
+                .put::<tables::PlainStorageState>(account_key(&destroyed_address), entry)
+                .unwrap();
         }
 
         provider.commit().unwrap();
@@ -1340,7 +1343,10 @@ mod tests {
                 )
             ]
         );
-        assert_eq!(plain_storage, destroyed_storage.map(|entry| (destroyed_address, entry)));
+        assert_eq!(
+            plain_storage,
+            destroyed_storage.map(|entry| (account_key(&destroyed_address), entry))
+        );
 
         let account_changesets = test_db.table::<tables::AccountChangeSets>().unwrap();
         let storage_changesets = test_db.table::<tables::StorageChangeSets>().unwrap();
