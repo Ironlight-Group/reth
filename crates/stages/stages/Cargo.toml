@@ -69,6 +69,7 @@ eyre.workspace = true
 
 [dev-dependencies]
 # reth
+reth-chain-state.workspace = true
 reth-chainspec.workspace = true
 reth-db = { workspace = true, features = ["test-utils", "mdbx"] }
 reth-ethereum-primitives = { workspace = true, features = ["test-utils"] }

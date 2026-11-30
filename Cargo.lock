@@ -10520,6 +10520,7 @@ dependencies = [
  "rand 0.9.5",
  "rayon",
  "reqwest",
+ "reth-chain-state",
  "reth-chainspec",
  "reth-codecs",
  "reth-config",
