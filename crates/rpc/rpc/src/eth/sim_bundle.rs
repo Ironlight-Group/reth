@@ -18,7 +18,7 @@ use reth_rpc_eth_api::{
     FromEthApiError, FromEvmError,
 };
 use reth_rpc_eth_types::{
-    cache::db::apply_block_overrides, EthApiError, RpcInvalidTransactionError,
+    cache::db::refuse_block_overrides, EthApiError, RpcInvalidTransactionError,
 };
 use reth_storage_api::ProviderTx;
 use reth_tasks::{cancel::is_cancelled, pool::BlockingTaskGuard};
@@ -304,7 +304,7 @@ where
         // environment of the next block, see
         // <https://github.com/flashbots/builder/blob/main/internal/ethapi/sbundle_api.go>
         let parent_header = parent.clone_sealed_header();
-        let mut evm_env = {
+        let evm_env = {
             let attributes = self
                 .eth_api()
                 .pending_env_builder()
@@ -329,8 +329,7 @@ where
             .eth_api
             .spawn_with_state_at_block(parent_block_id, move |_, mut db| {
                 let _permit = permit;
-                // apply overrides before reading the block values they may change
-                apply_block_overrides(block_overrides, &mut db, &mut evm_env);
+                refuse_block_overrides(&block_overrides)?;
 
                 let state_block = parent.number();
                 let simulated_block_number = evm_env.block_env().number.saturating_to::<u64>();
@@ -610,10 +609,9 @@ mod tests {
     use reth_transaction_pool::test_utils::testing_pool;
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn sim_bundle_uses_next_block_env_and_overrides() {
+    async fn sim_bundle_uses_next_block_env() {
         let contract = Address::repeat_byte(0xaa);
         let coinbase = Address::repeat_byte(0x11);
-        let overridden_coinbase = Address::repeat_byte(0x22);
         let mut rng = generators::rng();
         let tx = sign_tx_with_key_pair(
             generate_key(&mut rng),
@@ -639,10 +637,6 @@ mod tests {
             .extend_accounts([
                 (sender, GenesisAccount::default().with_balance(U256::from(10u128.pow(18)))),
                 (contract, GenesisAccount::default().with_code(Some(code))),
-                (
-                    overridden_coinbase,
-                    GenesisAccount::default().with_balance(U256::from(10u128.pow(18))),
-                ),
             ]);
         let chain_spec =
             Arc::new(ChainSpecBuilder::mainnet().cancun_activated().genesis(genesis).build());
@@ -667,63 +661,40 @@ mod tests {
             privacy: None,
         };
 
-        for (overrides, number, timestamp, base_fee, beneficiary) in [
-            (SimBundleOverrides::default(), 1, 112, 875_000_000, coinbase),
-            (
-                SimBundleOverrides {
-                    parent_block: Some(BlockId::number(0)),
-                    block_overrides: BlockOverrides {
-                        number: Some(U256::from(2)),
-                        time: Some(200),
-                        base_fee: Some(U256::from(1_500_000_000)),
-                        coinbase: Some(overridden_coinbase),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                2,
-                200,
-                1_500_000_000,
-                overridden_coinbase,
-            ),
-        ] {
-            let response = api.sim_bundle(bundle(number), overrides.clone()).await.unwrap();
-            assert!(response.success);
-            assert_eq!(response.state_block, 0);
-            let tip = (2_000_000_000u64 - base_fee).min(1_000_000_000);
-            assert_eq!(response.profit, U256::from(response.gas_used) * U256::from(tip));
-            assert_eq!(response.refundable_value, response.profit);
-            assert_eq!(response.mev_gas_price, U256::from(tip));
+        let (number, timestamp, base_fee) = (1, 112, 875_000_000);
+        let response = api.sim_bundle(bundle(number), SimBundleOverrides::default()).await.unwrap();
+        assert!(response.success);
+        assert_eq!(response.state_block, 0);
+        let tip = (2_000_000_000u64 - base_fee).min(1_000_000_000);
+        assert_eq!(response.profit, U256::from(response.gas_used) * U256::from(tip));
+        assert_eq!(response.refundable_value, response.profit);
+        assert_eq!(response.mev_gas_price, U256::from(tip));
 
-            let logs = response.logs.unwrap();
-            assert_eq!(logs.len(), 1);
-            let tx_logs = logs[0].tx_logs.as_ref().unwrap();
-            assert_eq!(tx_logs.len(), 1);
-            let log = &tx_logs[0];
-            assert_eq!(
-                log.inner.topics(),
-                &[
-                    B256::from(U256::from(number)),
-                    B256::from(U256::from(timestamp)),
-                    B256::from(U256::from(base_fee)),
-                    beneficiary.into_word(),
-                ]
-            );
-            assert_eq!(log.block_hash, None);
-            assert_eq!(log.block_number, Some(number));
-            assert_eq!(log.block_timestamp, Some(timestamp));
-            assert_eq!(log.transaction_hash, Some(*tx.tx_hash()));
-            assert_eq!(log.transaction_index, Some(0));
-            assert_eq!(log.log_index, Some(0));
+        let logs = response.logs.unwrap();
+        assert_eq!(logs.len(), 1);
+        let tx_logs = logs[0].tx_logs.as_ref().unwrap();
+        assert_eq!(tx_logs.len(), 1);
+        let log = &tx_logs[0];
+        assert_eq!(
+            log.inner.topics(),
+            &[
+                B256::from(U256::from(number)),
+                B256::from(U256::from(timestamp)),
+                B256::from(U256::from(base_fee)),
+                coinbase.into_word(),
+            ]
+        );
+        assert_eq!(log.block_hash, None);
+        assert_eq!(log.block_number, Some(number));
+        assert_eq!(log.block_timestamp, Some(timestamp));
+        assert_eq!(log.transaction_hash, Some(*tx.tx_hash()));
+        assert_eq!(log.transaction_index, Some(0));
+        assert_eq!(log.log_index, Some(0));
 
-            // Nonzero inclusion bounds reach the simulation check instead of failing parsing.
-            let err = api.sim_bundle(bundle(number + 1), overrides.clone()).await.unwrap_err();
-            assert!(err.message().contains("invalid inclusion"), "{err}");
-            if number > 1 {
-                let err = api.sim_bundle(bundle(number - 1), overrides).await.unwrap_err();
-                assert!(err.message().contains("invalid inclusion"), "{err}");
-            }
-        }
+        // Nonzero inclusion bounds reach the simulation check instead of failing parsing.
+        let err =
+            api.sim_bundle(bundle(number + 1), SimBundleOverrides::default()).await.unwrap_err();
+        assert!(err.message().contains("invalid inclusion"), "{err}");
     }
 
     fn create_test_bundle(tx_bytes: Vec<Bytes>) -> MevSendBundle {

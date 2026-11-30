@@ -1284,6 +1284,11 @@ mod tests {
         ] {
             let provider = MockEthProvider::default()
                 .with_chain_spec(ChainSpecBuilder::mainnet().cancun_activated().build());
+            provider.add_account(sender, ExtendedAccount::new(0, U256::from(balance + 1_000)));
+            provider.add_account(
+                contract,
+                ExtendedAccount::new(0, U256::ZERO).with_bytecode(code.clone()),
+            );
             provider.add_block(
                 B256::repeat_byte(0x42),
                 Block {
@@ -1299,16 +1304,6 @@ mod tests {
             let api = build_test_eth_api_with_gas_cap(provider, gas_cap);
             let trace_api =
                 crate::TraceApi::new(api.clone(), BlockingTaskGuard::new(1), EthConfig::default());
-            let state_override = StateOverride::from_iter([
-                (
-                    sender,
-                    AccountOverride {
-                        balance: Some(U256::from(balance + 1_000)),
-                        ..Default::default()
-                    },
-                ),
-                (contract, AccountOverride { code: Some(code.clone()), ..Default::default() }),
-            ]);
 
             for dynamic_fee in [false, true] {
                 let request = TransactionRequest {
@@ -1323,7 +1318,7 @@ mod tests {
                     &api,
                     request.clone(),
                     Some(BlockId::latest()),
-                    EvmOverrides::state(Some(state_override.clone())),
+                    EvmOverrides::default(),
                 )
                 .await
                 .unwrap();
@@ -1332,7 +1327,7 @@ mod tests {
                         call: request,
                         trace_types: std::iter::once(TraceType::Trace).collect(),
                         block_id: Some(BlockId::latest()),
-                        state_overrides: Some(state_override.clone()),
+                        state_overrides: None,
                         block_overrides: None,
                     })
                     .await
@@ -1366,6 +1361,8 @@ mod tests {
         let code = Bytes::from_static(&[0x5a, 0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3]);
         let provider = MockEthProvider::default()
             .with_chain_spec(ChainSpecBuilder::mainnet().cancun_activated().build());
+        provider.add_account(sender, ExtendedAccount::new(0, U256::from(101_000)));
+        provider.add_account(contract, ExtendedAccount::new(0, U256::ZERO).with_bytecode(code));
         provider.add_block(
             B256::repeat_byte(0x42),
             Block {
@@ -1397,10 +1394,6 @@ mod tests {
         )
         .gas_cap(50_000u64.into())
         .build();
-        let state_override = StateOverride::from_iter([
-            (sender, AccountOverride { balance: Some(U256::from(101_000)), ..Default::default() }),
-            (contract, AccountOverride { code: Some(code), ..Default::default() }),
-        ]);
         // Omitted gas, and gas above the RPC cap.
         for (gas, expected_gas) in [(None, 50_000), (Some(70_000), 50_000), (Some(30_000), 30_000)]
         {
@@ -1412,14 +1405,10 @@ mod tests {
             };
             CONVERTED_GAS.lock().unwrap().clear();
 
-            let output = EthCall::call(
-                &api,
-                request,
-                Some(BlockId::latest()),
-                EvmOverrides::state(Some(state_override.clone())),
-            )
-            .await
-            .unwrap();
+            let output =
+                EthCall::call(&api, request, Some(BlockId::latest()), EvmOverrides::default())
+                    .await
+                    .unwrap();
 
             assert_eq!(U256::from_be_slice(&output), U256::from(expected_gas - 21_002));
             assert_eq!(*CONVERTED_GAS.lock().unwrap(), [gas]);
@@ -1478,9 +1467,6 @@ mod tests {
         ]);
         let sender = Address::repeat_byte(0x11);
         let contract = Address::repeat_byte(0xaa);
-        let mut state_override = StateOverride::default();
-        state_override.insert(contract, AccountOverride { code: Some(code), ..Default::default() });
-        let overrides = EvmOverrides::state(Some(state_override));
         let at = BlockId::latest();
 
         for chain_spec in [
@@ -1490,6 +1476,10 @@ mod tests {
         ] {
             let provider = MockEthProvider::default().with_chain_spec(chain_spec);
             provider.add_account(sender, ExtendedAccount::new(0, U256::MAX));
+            provider.add_account(
+                contract,
+                ExtendedAccount::new(0, U256::ZERO).with_bytecode(code.clone()),
+            );
             provider.add_block(
                 B256::repeat_byte(0x42),
                 Block {
@@ -1509,9 +1499,10 @@ mod tests {
                     ..TransactionRequest::default().with_from(sender).with_to(contract)
                 };
                 let capped = build_test_eth_api_with_gas_cap(provider.clone(), LOW_GAS_CAP);
-                let err = EthCall::estimate_gas_at(&capped, request.clone(), at, overrides.clone())
-                    .await
-                    .expect_err("estimation above the RPC gas cap must fail");
+                let err =
+                    EthCall::estimate_gas_at(&capped, request.clone(), at, EvmOverrides::default())
+                        .await
+                        .expect_err("estimation above the RPC gas cap must fail");
                 assert!(
                     matches!(
                         err.as_invalid_transaction(),
@@ -1522,10 +1513,14 @@ mod tests {
 
                 for gas_cap in [HIGH_GAS_CAP, 0] {
                     let relaxed = build_test_eth_api_with_gas_cap(provider.clone(), gas_cap);
-                    let estimated =
-                        EthCall::estimate_gas_at(&relaxed, request.clone(), at, overrides.clone())
-                            .await
-                            .expect("same call fits under a higher or unlimited RPC gas cap");
+                    let estimated = EthCall::estimate_gas_at(
+                        &relaxed,
+                        request.clone(),
+                        at,
+                        EvmOverrides::default(),
+                    )
+                    .await
+                    .expect("same call fits under a higher or unlimited RPC gas cap");
                     assert!(estimated > U256::from(LOW_GAS_CAP), "{estimated}");
                     assert!(estimated <= U256::from(HIGH_GAS_CAP), "{estimated}");
                 }
@@ -1537,23 +1532,34 @@ mod tests {
     async fn estimate_gas_fee_free_retries_and_transfer() {
         let sender = Address::repeat_byte(0x11);
         let target = Address::repeat_byte(0xaa);
-        let provider = MockEthProvider::default()
-            .with_chain_spec(ChainSpecBuilder::mainnet().cancun_activated().build());
-        provider.add_block(
-            B256::repeat_byte(0x42),
-            Block {
-                header: Header {
-                    number: 1,
-                    gas_limit: 100_000,
-                    excess_blob_gas: Some(0),
-                    ..Default::default()
-                },
-                body: BlockBody::default(),
-            },
-        );
-        let api = build_test_eth_api_with_gas_cap(provider, 100_000);
         for dynamic_fee in [false, true] {
             for transfer in [false, true] {
+                let provider = MockEthProvider::default()
+                    .with_chain_spec(ChainSpecBuilder::mainnet().cancun_activated().build());
+                provider.add_account(
+                    sender,
+                    ExtendedAccount::new(0, U256::from(if transfer { 20_000 } else { 50_000 })),
+                );
+                if !transfer {
+                    provider.add_account(
+                        target,
+                        ExtendedAccount::new(0, U256::ZERO)
+                            .with_bytecode(Bytes::from_static(&[0x60, 0x00, 0x60, 0x00, 0xfd])),
+                    );
+                }
+                provider.add_block(
+                    B256::repeat_byte(0x42),
+                    Block {
+                        header: Header {
+                            number: 1,
+                            gas_limit: 100_000,
+                            excess_blob_gas: Some(0),
+                            ..Default::default()
+                        },
+                        body: BlockBody::default(),
+                    },
+                );
+                let api = build_test_eth_api_with_gas_cap(provider, 100_000);
                 let request = TransactionRequest {
                     gas: Some(30_000),
                     gas_price: (!dynamic_fee).then_some(1),
@@ -1561,31 +1567,11 @@ mod tests {
                     max_priority_fee_per_gas: dynamic_fee.then_some(1),
                     ..TransactionRequest::default().with_from(sender).with_to(target)
                 };
-                let overrides = StateOverride::from_iter([
-                    (
-                        sender,
-                        AccountOverride {
-                            balance: Some(U256::from(if transfer { 20_000 } else { 50_000 })),
-                            ..Default::default()
-                        },
-                    ),
-                    (
-                        target,
-                        AccountOverride {
-                            code: Some(if transfer {
-                                Bytes::new()
-                            } else {
-                                Bytes::from_static(&[0x60, 0x00, 0x60, 0x00, 0xfd])
-                            }),
-                            ..Default::default()
-                        },
-                    ),
-                ]);
                 let result = EthCall::estimate_gas_at(
                     &api,
                     request,
                     BlockId::latest(),
-                    EvmOverrides::state(Some(overrides)),
+                    EvmOverrides::default(),
                 )
                 .await;
                 if transfer {
@@ -1634,6 +1620,38 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(estimated, U256::from(21_000));
+    }
+
+    #[tokio::test]
+    async fn call_refuses_state_and_block_overrides() {
+        let provider = MockEthProvider::default();
+        provider.add_block(
+            B256::repeat_byte(0x42),
+            Block {
+                header: Header { number: 1, gas_limit: 30_000_000, ..Default::default() },
+                body: BlockBody::default(),
+            },
+        );
+        let api = build_test_eth_api(provider);
+        let request = TransactionRequest::default().with_to(Address::repeat_byte(0xaa));
+        let state = StateOverride::from_iter([(
+            Address::repeat_byte(0xaa),
+            AccountOverride { balance: Some(U256::from(1)), ..Default::default() },
+        )]);
+        let block = BlockOverrides { number: Some(U256::from(7)), ..Default::default() };
+
+        for overrides in
+            [EvmOverrides::state(Some(state)), EvmOverrides::block(Some(Box::new(block)))]
+        {
+            let err = EthCall::call(&api, request.clone(), Some(BlockId::latest()), overrides)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, EthApiError::Unsupported(_)), "{err}");
+        }
+
+        EthCall::call(&api, request, Some(BlockId::latest()), EvmOverrides::default())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -1738,60 +1756,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn call_preserves_block_number_and_saturates_fee_overrides() {
-        let contract = Address::repeat_byte(0xaa);
-        let sender = Address::repeat_byte(0x11);
-        let provider = MockEthProvider::default()
-            .with_chain_spec(ChainSpecBuilder::mainnet().cancun_activated().build());
-        provider.add_account(sender, ExtendedAccount::new(0, U256::MAX));
-        provider.add_block(
-            B256::repeat_byte(0x42),
-            Block {
-                header: Header {
-                    number: 1,
-                    gas_limit: 30_000_000,
-                    excess_blob_gas: Some(0),
-                    ..Default::default()
-                },
-                body: BlockBody::default(),
-            },
-        );
-        let api = build_test_eth_api(provider);
-        // Return NUMBER, BASEFEE, and BLOBBASEFEE.
-        let overrides = EvmOverrides::state(Some(StateOverride::from_iter([(
-            contract,
-            AccountOverride {
-                code: Some(alloy_primitives::bytes!("43600052486020524a60405260606000f3")),
-                ..Default::default()
-            },
-        )])))
-        .with_block(Box::new(BlockOverrides {
-            number: Some(U256::MAX),
-            base_fee: Some(U256::MAX),
-            blob_base_fee: Some(U256::MAX),
-            ..Default::default()
-        }));
-        let result = EthCall::call(
-            &api,
-            TransactionRequest {
-                gas_price: Some(1),
-                ..TransactionRequest::default()
-                    .with_from(sender)
-                    .with_to(contract)
-                    .with_gas_limit(100_000)
-            },
-            None,
-            overrides,
-        )
-        .await
-        .unwrap();
-        assert_eq!(result.len(), 96);
-        assert_eq!(U256::from_be_slice(&result[..32]), U256::MAX);
-        assert_eq!(U256::from_be_slice(&result[32..64]), U256::from(u64::MAX));
-        assert_eq!(U256::from_be_slice(&result[64..]), U256::from(u128::MAX));
-    }
-
-    #[tokio::test]
     async fn create_access_list_gas_includes_generated_list() {
         let provider = MockEthProvider::default()
             .with_chain_spec(ChainSpecBuilder::mainnet().berlin_activated().build());
@@ -1805,28 +1769,20 @@ mod tests {
         let sender = Address::repeat_byte(0x11);
         provider.add_account(sender, ExtendedAccount::new(7, U256::MAX));
         let contract = Address::repeat_byte(0xaa);
-        let state_override = StateOverride::from_iter([(
+        // PUSH1 0; SLOAD; STOP.
+        provider.add_account(
             contract,
-            AccountOverride {
-                // PUSH1 0; SLOAD; STOP.
-                code: Some(Bytes::from_static(&[0x60, 0x00, 0x54, 0x00])),
-                ..Default::default()
-            },
-        )]);
+            ExtendedAccount::new(0, U256::ZERO)
+                .with_bytecode(Bytes::from_static(&[0x60, 0x00, 0x54, 0x00])),
+        );
         let api = build_test_eth_api_with_gas_cap(provider, 30_000);
         let mut request = TransactionRequest::default()
             .with_from(sender)
             .with_to(contract)
             .with_gas_limit(100_000);
         let at = BlockId::latest();
-        let result = EthCall::create_access_list_at(
-            &api,
-            request.clone(),
-            Some(at),
-            Some(state_override.clone()),
-        )
-        .await
-        .unwrap();
+        let result =
+            EthCall::create_access_list_at(&api, request.clone(), Some(at), None).await.unwrap();
 
         assert_eq!(result.error, None);
         assert_eq!(result.access_list.0.len(), 1);
@@ -1836,10 +1792,7 @@ mod tests {
         assert_eq!(result.gas_used, U256::from(21_000 + 2_400 + 1_900 + 3 + 100));
 
         request.set_access_list(result.access_list.clone());
-        let repeated =
-            EthCall::create_access_list_at(&api, request, Some(at), Some(state_override))
-                .await
-                .unwrap();
+        let repeated = EthCall::create_access_list_at(&api, request, Some(at), None).await.unwrap();
         assert_eq!(repeated, result);
     }
 
@@ -1868,14 +1821,12 @@ mod tests {
         let authority = authorization.recover_authority().unwrap();
 
         let contract = Address::repeat_byte(0xaa);
-        let state_override = StateOverride::from_iter([(
+        // PUSH20 authority; BALANCE; STOP.
+        provider.add_account(
             contract,
-            AccountOverride {
-                // PUSH20 authority; BALANCE; STOP.
-                code: Some([&[0x73][..], authority.as_slice(), &[0x31, 0x00]].concat().into()),
-                ..Default::default()
-            },
-        )]);
+            ExtendedAccount::new(0, U256::ZERO)
+                .with_bytecode([&[0x73][..], authority.as_slice(), &[0x31, 0x00]].concat().into()),
+        );
         let api = build_test_eth_api(provider);
         let request = TransactionRequest {
             authorization_list: Some(vec![authorization]),
@@ -1884,143 +1835,13 @@ mod tests {
                 .with_to(contract)
                 .with_gas_limit(100_000)
         };
-        let result = EthCall::create_access_list_at(
-            &api,
-            request,
-            Some(BlockId::latest()),
-            Some(state_override),
-        )
-        .await
-        .unwrap();
+        let result = EthCall::create_access_list_at(&api, request, Some(BlockId::latest()), None)
+            .await
+            .unwrap();
 
         assert_eq!(result.error, None);
         // The authority is warmed by authorization processing, so listing it only adds cost.
         assert!(result.access_list.0.is_empty(), "{:?}", result.access_list);
-    }
-
-    #[tokio::test]
-    async fn simulate_roots_include_overrides_across_blocks() {
-        let sender = Address::repeat_byte(0x11);
-        let contract = Address::repeat_byte(0xaa);
-        let added = Address::repeat_byte(0xbb);
-        let absent = Address::repeat_byte(0xcc);
-        let slot = |n: u64| B256::from(U256::from(n));
-        let genesis =
-            Genesis::default().with_gas_limit(30_000_000).with_base_fee(Some(0)).extend_accounts([
-                (sender, GenesisAccount::default().with_balance(U256::from(1_000_000))),
-                (
-                    contract,
-                    GenesisAccount::default()
-                        .with_nonce(Some(1))
-                        .with_storage(Some([(slot(0), slot(1)), (slot(1), slot(2))].into())),
-                ),
-            ]);
-        let chain_spec = Arc::new(
-            ChainSpecBuilder::mainnet().cancun_activated().genesis(genesis.clone()).build(),
-        );
-        let factory = create_test_provider_factory_with_chain_spec(chain_spec);
-        init_genesis(&factory).unwrap();
-        let provider = BlockchainProvider::new(factory).unwrap();
-        let api = EthApiBuilder::new(
-            provider.clone(),
-            testing_pool(),
-            NoopNetwork::default(),
-            EthEvmConfig::new(provider.chain_spec()),
-        )
-        .compute_state_root_for_eth_simulate(true)
-        .build();
-        // The first block leaves the overridden accounts untouched. The second overrides slot zero,
-        // then execution overwrites it. The third executes against the same account again without
-        // overriding it. No override replaces a whole storage, because storage carries no wipe.
-        let code = alloy_primitives::bytes!("600960005500");
-        let first = SimBlock {
-            state_overrides: Some(StateOverride::from_iter([
-                (
-                    contract,
-                    AccountOverride {
-                        balance: Some(U256::from(7)),
-                        nonce: Some(2),
-                        code: Some(code.clone()),
-                        state_diff: Some(std::iter::once((slot(2), slot(3))).collect()),
-                        ..Default::default()
-                    },
-                ),
-                (added, AccountOverride { balance: Some(U256::from(4)), ..Default::default() }),
-                // An empty override leaves an absent account absent, so it must not reach the
-                // root.
-                (absent, AccountOverride::default()),
-            ])),
-            ..Default::default()
-        };
-        let second = SimBlock {
-            state_overrides: Some(StateOverride::from_iter([(
-                contract,
-                AccountOverride {
-                    state_diff: Some(std::iter::once((slot(0), slot(5))).collect()),
-                    ..Default::default()
-                },
-            )])),
-            ..Default::default()
-        }
-        .call(
-            TransactionRequest::default()
-                .with_from(sender)
-                .with_to(contract)
-                .with_nonce(0)
-                .with_gas_limit(100_000)
-                .with_gas_price(0),
-        );
-        let third = SimBlock::default().call(
-            TransactionRequest::default()
-                .with_from(sender)
-                .with_to(contract)
-                .with_nonce(1)
-                .with_gas_limit(100_000)
-                .with_gas_price(0),
-        );
-        let blocks = EthCall::simulate_v1(
-            &api,
-            SimulatePayload {
-                validation: true,
-                block_state_calls: vec![first, second, third],
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        assert!(blocks[1].calls[0].status);
-        assert!(blocks[2].calls[0].status);
-
-        // Genesis trie construction supplies an independent root for the expected full state.
-        for (index, storage) in [
-            [(slot(0), slot(1)), (slot(1), slot(2)), (slot(2), slot(3))],
-            [(slot(0), slot(9)), (slot(1), slot(2)), (slot(2), slot(3))],
-            [(slot(0), slot(9)), (slot(1), slot(2)), (slot(2), slot(3))],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let expected = genesis.clone().extend_accounts([
-                (
-                    sender,
-                    GenesisAccount::default()
-                        .with_balance(U256::from(1_000_000))
-                        .with_nonce(Some(index as u64)),
-                ),
-                (
-                    contract,
-                    GenesisAccount::default()
-                        .with_balance(U256::from(7))
-                        .with_nonce(Some(2))
-                        .with_code(Some(code.clone()))
-                        .with_storage(Some(storage.into())),
-                ),
-                (added, GenesisAccount::default().with_balance(U256::from(4))),
-            ]);
-            let expected = ChainSpecBuilder::mainnet().cancun_activated().genesis(expected).build();
-            assert_eq!(blocks[index].inner.header.state_root, expected.genesis_header().state_root);
-        }
     }
 
     #[tokio::test]

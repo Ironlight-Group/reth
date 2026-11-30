@@ -11,10 +11,9 @@ use alloy_network::{NetworkTransactionBuilder, TransactionBuilder};
 use alloy_primitives::{Address, Bytes, TxKind, U256};
 use alloy_rpc_types_eth::{
     simulate::{SimBlock, SimCallResult, SimulateError, SimulatedBlock},
-    state::StateOverride,
     BlockId, BlockOverrides, BlockTransactionsKind,
 };
-use evm2::{interpreter::InstrStop, precompiles::MovePrecompileError, EvmFeatures, TxResult};
+use evm2::{interpreter::InstrStop, EvmFeatures, TxResult};
 use evm2_inspectors::transfer::TransferInspector;
 use jsonrpsee_types::{error::INTERNAL_ERROR_CODE, ErrorObject};
 use reth_evm::{
@@ -114,12 +113,6 @@ pub enum EthSimulateError {
     /// Max init code size exceeded.
     #[error("max initcode size exceeded")]
     MaxInitCodeSizeExceeded,
-    /// Attempted to move a non-precompile address.
-    #[error("account {0} is not a precompile")]
-    NotAPrecompile(Address),
-    /// Attempted to move a precompile to its own address.
-    #[error("cannot move precompile {0} to itself")]
-    MovePrecompileToSelf(Address),
 }
 
 impl EthSimulateError {
@@ -138,8 +131,7 @@ impl EthSimulateError {
             Self::SenderNotEOA => -38024,
             Self::MaxInitCodeSizeExceeded => -38025,
             Self::TooManyBlocks | Self::GasLimitReached => -38026,
-            Self::MovePrecompileToSelf(_) => -38022,
-            Self::BlockNotFound { .. } | Self::NotAPrecompile(_) => -32000,
+            Self::BlockNotFound { .. } => -32000,
         }
     }
 }
@@ -260,41 +252,6 @@ where
     }
 
     Ok(out)
-}
-
-/// Applies precompile move overrides from state overrides to the EVM's precompiles map.
-///
-/// This function processes `movePrecompileToAddress` entries from the state overrides and
-/// moves precompiles from their original addresses to new addresses. The original address
-/// is cleared (precompile removed) and the precompile is installed at the destination address.
-pub fn apply_precompile_overrides(
-    state_overrides: &StateOverride,
-    evm: &mut impl RethEvm,
-) -> Result<(), EthSimulateError> {
-    let moves: Vec<_> = state_overrides
-        .iter()
-        .filter_map(|(source, account_override)| {
-            account_override.move_precompile_to.map(|dest| (*source, dest))
-        })
-        .collect();
-    if moves.is_empty() {
-        return Ok(())
-    }
-
-    for (source, dest) in &moves {
-        if source == dest {
-            if !evm.has_precompile(source) {
-                return Err(EthSimulateError::NotAPrecompile(*source))
-            }
-            return Err(EthSimulateError::MovePrecompileToSelf(*source))
-        }
-    }
-
-    evm.move_precompiles(moves).map_err(|MovePrecompileError::NotAPrecompile(addr)| {
-        EthSimulateError::NotAPrecompile(addr)
-    })?;
-
-    Ok(())
 }
 
 /// Converts all [`TransactionRequest`]s into [`Recovered`] transactions and applies them to the
@@ -687,33 +644,14 @@ impl SimulatedState {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        apply_precompile_overrides, sanitize_chain, EthSimulateError, INTERNAL_ERROR_CODE,
-    };
+    use super::{sanitize_chain, EthSimulateError, INTERNAL_ERROR_CODE};
     use crate::{error::ToRpcError, EthApiError};
     use alloy_chains::Chain;
     use alloy_consensus::Header;
-    use alloy_primitives::{address, Address, U256};
-    use alloy_rpc_types_eth::{
-        simulate::SimBlock,
-        state::{AccountOverride, StateOverride},
-        BlockOverrides, TransactionRequest,
-    };
-    use evm2::{
-        ethereum::ethereum_tx_registry, evm::EmptyDB, BaseEvmTypes, Evm, Precompiles, SpecId,
-    };
+    use alloy_primitives::U256;
+    use alloy_rpc_types_eth::{simulate::SimBlock, BlockOverrides, TransactionRequest};
 
     use reth_primitives_traits::SealedHeader;
-
-    fn test_evm() -> Evm<'static, BaseEvmTypes> {
-        Evm::new(
-            SpecId::PRAGUE,
-            Default::default(),
-            ethereum_tx_registry(SpecId::PRAGUE),
-            EmptyDB::default(),
-            Precompiles::base(SpecId::PRAGUE),
-        )
-    }
 
     #[test]
     fn nonce_max_value_error_uses_internal_error_code() {
@@ -743,54 +681,6 @@ mod tests {
             }),
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn precompile_self_move_requires_existing_precompile() {
-        let address = address!("c100000000000000000000000000000000000000");
-        let mut state_overrides = StateOverride::default();
-        state_overrides.insert(
-            address,
-            AccountOverride { move_precompile_to: Some(address), ..Default::default() },
-        );
-        let mut evm = test_evm();
-
-        let err = apply_precompile_overrides(&state_overrides, &mut evm).unwrap_err();
-
-        assert!(matches!(err, EthSimulateError::NotAPrecompile(addr) if addr == address));
-    }
-
-    #[test]
-    fn precompile_self_move_errors_for_existing_precompile() {
-        let address = Address::with_last_byte(1);
-        let mut state_overrides = StateOverride::default();
-        state_overrides.insert(
-            address,
-            AccountOverride { move_precompile_to: Some(address), ..Default::default() },
-        );
-        let mut evm = test_evm();
-
-        let err = apply_precompile_overrides(&state_overrides, &mut evm).unwrap_err();
-
-        assert!(matches!(err, EthSimulateError::MovePrecompileToSelf(addr) if addr == address));
-    }
-
-    #[test]
-    fn moved_precompile_is_callable() {
-        let source = Address::with_last_byte(1);
-        let dest = address!("0000000000000000000000000000000000123456");
-        let mut state_overrides = StateOverride::default();
-        state_overrides.insert(
-            source,
-            AccountOverride { move_precompile_to: Some(dest), ..Default::default() },
-        );
-        let mut evm = test_evm();
-
-        apply_precompile_overrides(&state_overrides, &mut evm).unwrap();
-
-        let precompiles = evm.precompiles_as::<Precompiles>().unwrap().as_map();
-        assert!(!precompiles.contains(&source));
-        assert!(precompiles.contains(&dest));
     }
 
     #[test]

@@ -1,7 +1,9 @@
+use crate::utils::chain_spec_with_accounts;
 use alloy_consensus::Header;
 use alloy_eips::{
     eip2718::Encodable2718, eip7910::EthConfig, eip7928::BlockAccessList, BlockNumberOrTag,
 };
+use alloy_genesis::GenesisAccount;
 use alloy_primitives::{bytes, keccak256, Address, Bytes, B256, U256};
 use alloy_provider::{
     ext::DebugApi, network::TransactionBuilder, Provider, ProviderBuilder, SendableTx,
@@ -15,11 +17,7 @@ use alloy_rpc_types_engine::{
     BlobsBundleV1, CancunPayloadFields, ExecutionPayload, ExecutionPayloadSidecar,
     ExecutionPayloadV3, PraguePayloadFields,
 };
-use alloy_rpc_types_eth::{
-    error::EthRpcErrorCode,
-    state::{AccountOverride, StateOverride},
-    AccessListResult, TransactionRequest,
-};
+use alloy_rpc_types_eth::{error::EthRpcErrorCode, AccessListResult, TransactionRequest};
 use alloy_rpc_types_trace::geth::{
     CallConfig, ChainBlockTraceResult, GethDebugTracingOptions, GethTrace,
 };
@@ -724,8 +722,12 @@ async fn test_flashbots_validate_v6() -> eyre::Result<()> {
 async fn test_estimate_gas_basic_transfers_post_amsterdam() -> eyre::Result<()> {
     reth_tracing::init_test_tracing();
 
-    let (node, wallet) =
-        EthereumNode::test_setup_for(EthereumHardfork::Amsterdam).build_single().await?;
+    let gas_gate = Address::repeat_byte(0xaa);
+    let chain_spec = chain_spec_with_accounts(
+        &test_chain_spec(EthereumHardfork::Amsterdam),
+        [(gas_gate, GenesisAccount::default().with_code(Some(bytes!("0x5a610fa010600957fe5b00"))))],
+    );
+    let (node, wallet) = EthereumNode::test_setup(1, chain_spec).build_single().await?;
     let provider = node.rpc_provider();
 
     let from = wallet.signer(0).address();
@@ -771,17 +773,11 @@ async fn test_estimate_gas_basic_transfers_post_amsterdam() -> eyre::Result<()> 
         .await?;
     assert!(value_fresh_gas > 21_000);
 
-    // The override installs code that needs more than 4_000 gas at entry. If the estimator
-    // mistakes this for a basic transfer, it returns too little gas for the code to run.
-    let gas_gate = Address::repeat_byte(0xaa);
-    let mut overrides = StateOverride::default();
-    overrides.insert(
-        gas_gate,
-        AccountOverride { code: Some(bytes!("0x5a610fa010600957fe5b00")), ..Default::default() },
-    );
+    // The contract needs more than 4_000 gas at entry. If the estimator mistakes this for a basic
+    // transfer, it returns too little gas for the code to run.
     let gated_tx = TransactionRequest::default().with_from(from).with_to(gas_gate);
-    let gated_gas = provider.estimate_gas(gated_tx.clone()).overrides(overrides.clone()).await?;
-    provider.call(gated_tx.with_gas_limit(gated_gas)).overrides(overrides).await?;
+    let gated_gas = provider.estimate_gas(gated_tx.clone()).await?;
+    provider.call(gated_tx.with_gas_limit(gated_gas)).await?;
 
     Ok(())
 }
@@ -1077,11 +1073,8 @@ async fn eth_call_caps_execution_gas_under_amsterdam() -> eyre::Result<()> {
 
     // Loops `CALLDATALOAD(0)` times, about 26 gas each, then returns 1.
     let burner = Address::with_last_byte(0x42);
-    let overrides = StateOverride::from_iter([(
-        burner,
-        AccountOverride::default()
-            .with_code(bytes!("6000355b6001900380600357600160005260206000f3")),
-    )]);
+    let burner_account = GenesisAccount::default()
+        .with_code(Some(bytes!("6000355b6001900380600357600160005260206000f3")));
     let call = |iterations: u64| {
         TransactionRequest::default()
             .to(burner)
@@ -1090,19 +1083,19 @@ async fn eth_call_caps_execution_gas_under_amsterdam() -> eyre::Result<()> {
     };
 
     for fork in [EthereumHardfork::Osaka, EthereumHardfork::Amsterdam] {
-        let (node, _) = EthereumNode::test_setup_for(fork).build_single().await?;
+        let chain_spec =
+            chain_spec_with_accounts(&test_chain_spec(fork), [(burner, burner_account.clone())]);
+        let (node, _) = EthereumNode::test_setup(1, chain_spec).build_single().await?;
         let provider = node.rpc_provider();
 
-        let ok: Bytes =
-            provider.raw_request("eth_call".into(), (call(10_000), "latest", &overrides)).await?;
+        let ok: Bytes = provider.raw_request("eth_call".into(), (call(10_000), "latest")).await?;
         assert_eq!(U256::from_be_slice(&ok), U256::ONE, "{fork}");
 
         // About 26M gas of execution, above the 16,777,216 cap.
-        let call_result = provider
-            .raw_request::<_, Bytes>("eth_call".into(), (call(1_000_000), "latest", &overrides))
-            .await;
+        let call_result =
+            provider.raw_request::<_, Bytes>("eth_call".into(), (call(1_000_000), "latest")).await;
         let access_list: AccessListResult = provider
-            .raw_request("eth_createAccessList".into(), (call(1_000_000), "latest", &overrides))
+            .raw_request("eth_createAccessList".into(), (call(1_000_000), "latest"))
             .await?;
         if fork == EthereumHardfork::Amsterdam {
             let err = call_result.unwrap_err().to_string();

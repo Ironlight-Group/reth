@@ -18,7 +18,7 @@ use reth_evm::{
 };
 use reth_rpc_convert::{RpcConvert, RpcTxReq};
 use reth_rpc_eth_types::{
-    cache::db::{apply_block_overrides, apply_state_overrides},
+    cache::db::{refuse_block_overrides, refuse_state_overrides},
     error::api::{FromEvmHalt, FromRevert},
     EthApiError, RpcInvalidTransactionError,
 };
@@ -76,17 +76,11 @@ pub trait EstimateCall: Call {
         // Configure the evm env
         let mut db = CacheDB::new(Db::new(StateProviderDatabase::new(state)));
 
-        // Apply any block overrides before deriving block-derived limits and the tx env so
-        // overrides for `gasLimit`, `baseFee` and `blobBaseFee` are visible to estimation.
-        // Mirrors geth's behavior, see:
-        // <https://github.com/ethereum/go-ethereum/pull/30695>
-        if let Some(block_overrides) = overrides.block {
-            apply_block_overrides(*block_overrides, &mut db, &mut evm_env);
+        if let Some(block_overrides) = &overrides.block {
+            refuse_block_overrides(block_overrides).map_err(Self::Error::from_eth_err)?;
         }
-
-        // Apply any state overrides if specified.
-        if let Some(state_override) = overrides.state {
-            apply_state_overrides(state_override, &mut db).map_err(Self::Error::from_eth_err)?;
+        if let Some(state_overrides) = &overrides.state {
+            refuse_state_overrides(state_overrides).map_err(Self::Error::from_eth_err)?;
         }
 
         // the gas limit of the corresponding block

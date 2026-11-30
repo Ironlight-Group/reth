@@ -247,20 +247,6 @@ pub enum CallError<E> {
     InsufficientFunds(#[from] InsufficientFundsError),
 }
 
-/// Errors that can occur while applying state overrides.
-#[derive(Debug, thiserror::Error)]
-pub enum StateOverrideError<E> {
-    /// Invalid bytecode provided in an override.
-    #[error(transparent)]
-    InvalidBytecode(#[from] evm2::bytecode::BytecodeDecodeError),
-    /// Both state and state diff were provided for an account.
-    #[error("Both 'state' and 'stateDiff' fields are set for account {0}")]
-    BothStateAndStateDiff(Address),
-    /// Database error.
-    #[error(transparent)]
-    Database(E),
-}
-
 impl EthApiError {
     /// Creates a new [`EthApiError::Other`] variant.
     pub fn other<E: ToRpcError>(err: E) -> Self {
@@ -298,14 +284,6 @@ impl EthApiError {
             Self::InvalidTransaction(e) => Some(e),
             _ => None,
         }
-    }
-
-    /// Converts the given [`StateOverrideError`] into a new [`EthApiError`] instance.
-    pub fn from_state_overrides_err<E>(err: StateOverrideError<E>) -> Self
-    where
-        E: Into<Self>,
-    {
-        err.into()
     }
 
     /// Converts the given [`CallError`] into a new [`EthApiError`] instance.
@@ -432,23 +410,6 @@ where
                     balance: insufficient_funds_error.balance,
                 })
             }
-        }
-    }
-}
-
-impl<E> From<StateOverrideError<E>> for EthApiError
-where
-    E: Into<Self>,
-{
-    fn from(value: StateOverrideError<E>) -> Self {
-        match value {
-            StateOverrideError::InvalidBytecode(bytecode_decode_error) => {
-                Self::InvalidBytecode(bytecode_decode_error.to_string())
-            }
-            StateOverrideError::BothStateAndStateDiff(address) => {
-                Self::BothStateAndStateDiffInOverride(address)
-            }
-            StateOverrideError::Database(err) => err.into(),
         }
     }
 }

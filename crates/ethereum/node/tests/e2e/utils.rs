@@ -1,5 +1,6 @@
 use alloy_eips::{eip2930::AccessListItem, eip7702::Authorization, BlockId};
-use alloy_primitives::{bytes, U256};
+use alloy_genesis::GenesisAccount;
+use alloy_primitives::{bytes, Address, U256};
 use alloy_provider::{
     network::{
         Ethereum, EthereumWallet, NetworkWallet, TransactionBuilder, TransactionBuilder7702,
@@ -11,12 +12,14 @@ use alloy_signer::SignerSync;
 use eyre::{ensure, eyre};
 use rand::{seq::IndexedRandom, Rng};
 use reqwest::{header, RequestBuilder, Response, StatusCode};
+use reth_chainspec::{ChainSpec, ChainSpecBuilder};
 use reth_e2e_test_utils::{node::Finality, wallet::Wallet, NodeHelperType};
 use reth_ethereum_primitives::TxType;
 use reth_node_ethereum::EthereumNode;
 use reth_rpc_builder::auth::AuthServerHandle;
 use reth_rpc_layer::secret_to_bearer_header;
 use ssz::{Decode, Encode};
+use std::sync::Arc;
 
 /// Advances node by producing blocks with random transactions.
 ///
@@ -178,4 +181,14 @@ impl EngineSszResponseExt for Response {
         let problem = self.json::<serde_json::Value>().await?;
         problem["type"].as_str().map(str::to_owned).ok_or_else(|| eyre!("missing type: {problem}"))
     }
+}
+
+/// Returns `chain_spec` with `accounts` added to its genesis allocations.
+pub(crate) fn chain_spec_with_accounts(
+    chain_spec: &Arc<ChainSpec>,
+    accounts: impl IntoIterator<Item = (Address, GenesisAccount)>,
+) -> Arc<ChainSpec> {
+    let mut genesis = chain_spec.genesis.clone();
+    genesis.alloc.extend(accounts);
+    Arc::new(ChainSpecBuilder::from(chain_spec).genesis(genesis).build())
 }
