@@ -181,7 +181,7 @@ mod tests {
 
         let mut state = CacheDB::<EmptyDB>::default();
         state.cache.accounts.insert(address, None);
-        state.cache.storage.entry(account_key(&address)).or_default().wipe();
+        state.cache.storage.entry(account_key(&address)).or_default();
 
         let (hashed_state, keys) = ExecutionWitnessRecord::new(&state).hashed_post_state();
         assert_eq!(hashed_state.accounts[&hashed_address], None);

@@ -1593,7 +1593,6 @@ mod tests {
                     original: Some(AccountInfo::default()),
                     current: Some(info),
                     created: false,
-                    wiped: false,
                     storage: storage.into_iter().collect(),
                 });
             }

@@ -120,14 +120,9 @@ pub fn apply_state_overrides_with_state<DB: DynDatabase>(
         let replaces_storage = account_override.state.is_some();
         let storage = match (account_override.state, account_override.state_diff) {
             (Some(_), Some(_)) => return Err(StateOverrideError::BothStateAndStateDiff(address)),
-            (Some(state), None) => {
-                db.cache.storage.entry(account_key(&address)).or_default().wipe();
-                if let Some(changes) = changes.as_mut() {
-                    let Ok(()) = changes.storage_wipe(address);
-                }
-                Some(state)
-            }
-            (None, Some(state)) => Some(state),
+            // Storage carries no status, so a full replacement sets the words it lists and keeps
+            // the others, like a diff.
+            (Some(state), None) | (None, Some(state)) => Some(state),
             (None, None) => None,
         };
 
@@ -151,7 +146,6 @@ pub fn apply_state_overrides_with_state<DB: DynDatabase>(
             db.insert_account_info(&address, account);
         } else if original.is_some() {
             if let Some(changes) = changes.as_mut() {
-                let Ok(()) = changes.storage_wipe(address);
                 let Ok(()) = changes.account(AccountChangeRef {
                     address,
                     original: original.as_ref(),
@@ -161,7 +155,6 @@ pub fn apply_state_overrides_with_state<DB: DynDatabase>(
                 });
             }
             db.cache.accounts.insert(address, None);
-            db.cache.storage.entry(account_key(&address)).or_default().wipe();
         }
         if let Some(storage) = storage {
             for (key, value) in storage {
@@ -288,17 +281,19 @@ mod tests {
         let mut bundle = BundleState::default();
         apply_state_overrides_with_state(overrides, &mut state, Some(&mut bundle)).unwrap();
 
-        // An existing account touched into emptiness is removed under EIP-161, with its storage.
+        // An existing account touched into emptiness is removed under EIP-161. Storage carries no
+        // status, so its words stay.
         assert_eq!(state.get_account(&emptied).unwrap(), None);
-        assert_eq!(state.get_storage(&account_key(&emptied), &word(slot)).unwrap(), U256::ZERO);
+        assert_eq!(state.get_storage(&account_key(&emptied), &word(slot)).unwrap(), U256::from(9));
         let removed = bundle.account(&emptied).unwrap();
         assert_eq!(removed.info, None);
         assert!(removed.was_destroyed());
         assert_eq!(state.get_account(&absent).unwrap(), None);
         assert!(bundle.account(&absent).is_none());
-        // A full storage replacement materializes the account even when it is left empty.
+        // A full storage replacement materializes the account even when it is left empty, and
+        // keeps the words it does not list.
         assert_eq!(state.get_account(&replaced).unwrap(), Some(AccountInfo::default()));
-        assert_eq!(state.get_storage(&account_key(&replaced), &word(slot)).unwrap(), U256::ZERO);
+        assert_eq!(state.get_storage(&account_key(&replaced), &word(slot)).unwrap(), U256::from(9));
         assert!(bundle
             .account(&replaced)
             .unwrap()

@@ -44,8 +44,7 @@ use reth_storage_api::{
 use reth_tasks::{cancel::is_cancelled, pool::BlockingTaskGuard, Runtime};
 use reth_transaction_pool::TransactionPool;
 use reth_trie_common::{
-    root::storage_root_unsorted, updates::TrieUpdates, ExecutionWitnessMode, HashedPostState,
-    HashedStorage,
+    updates::TrieUpdates, ExecutionWitnessMode, HashedPostState, HashedStorage,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
@@ -775,13 +774,11 @@ where
                 s.slots.iter().map(|(word, value)| (keccak256(word.to_be_bytes()), *value)),
             )
         });
-        let storage_root = if storage.is_some_and(|s| s.wiped) {
-            storage_root_unsorted(
-                hashed_storage.storage.into_iter().filter(|(_, value)| !value.is_zero()),
-            )
-        } else {
-            db.db.inner().storage_root(address, hashed_storage).map_err(Eth::Error::from_eth_err)?
-        };
+        let storage_root = db
+            .db
+            .inner()
+            .storage_root(address, hashed_storage)
+            .map_err(Eth::Error::from_eth_err)?;
 
         Ok(Some(reth_primitives_traits::Account::from(&account).into_trie_account(storage_root)))
     }

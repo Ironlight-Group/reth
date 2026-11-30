@@ -302,9 +302,8 @@ impl<T: EvmTypes> PrewarmedTx<T> {
                         .account_changes()
                         .find(|a| a.address == read.address)
                     {
-                        // Replacing metadata must not erase creation, destruction or storage-wipe
-                        // flags.
-                        if account.created || account.selfdestructed || account.storage.wiped {
+                        // Replacing metadata must not erase creation or destruction flags.
+                        if account.created || account.selfdestructed {
                             return Ok(None)
                         }
                         let Some(mut info) = account.current.cloned() else { return Ok(None) };
@@ -544,8 +543,6 @@ pub(super) struct PredictedState {
     accounts: DashMap<Address, Writes<Option<AccountInfo>>, DefaultHashBuilder>,
     /// Storage words, keyed like the database's storage.
     storage: DashMap<StorageKey, Writes<U256>, DefaultHashBuilder>,
-    /// Transactions that cleared an account's storage by creating or destroying it.
-    cleared: DashMap<AccountKey, Writes<()>, DefaultHashBuilder>,
     /// Bytecode deployed by predicted writes.
     code: DashMap<B256, Bytecode, DefaultHashBuilder>,
     /// Number of actual execution or rebased account updates published by block execution.
@@ -567,16 +564,8 @@ impl PredictedState {
 
     /// Returns the latest storage value predicted before the transaction at `index`.
     fn storage(&self, account: AccountKey, word: WordIndex, index: usize) -> Option<U256> {
-        let cleared = self.cleared.get(&account).and_then(|w| latest(&w, index).map(|(i, _)| *i));
-        let written = self
-            .storage
-            .get(&StorageKey::new(account, word))
-            .and_then(|w| latest(&w, index).copied());
-        match (written, cleared) {
-            (Some((written, value)), Some(cleared)) if written >= cleared => Some(value),
-            (_, Some(_)) => Some(U256::ZERO),
-            (written, None) => written.map(|(_, value)| value),
-        }
+        let writes = self.storage.get(&StorageKey::new(account, word))?;
+        latest(&writes, index).map(|(_, value)| *value)
     }
 
     /// Returns predicted bytecode by its hash.
@@ -617,36 +606,20 @@ impl PredictedState {
             }
             let address = account.address;
             let storage_account = account_key(&address);
-            if account.storage.wiped || account.created || account.current.is_none() {
-                write(
-                    &mut self.cleared.entry(storage_account).or_default(),
-                    index,
-                    publish.then_some(()),
-                );
-            }
             write(
                 &mut self.accounts.entry(address).or_default(),
                 index,
                 publish.then(|| account.current.map(without_code)),
             );
-            if account.current.is_none() {
-                continue
-            }
-            for (&slot, value) in &account.storage.slots {
-                if (account.storage.wiped && !value.value.current.is_zero()) ||
-                    (!account.storage.wiped && value.value.original != value.value.current)
-                {
-                    let word = word_index(&slot)
-                        .expect("the state overlay refuses slots past the last storage word");
-                    write(
-                        &mut self
-                            .storage
-                            .entry(StorageKey::new(storage_account, word))
-                            .or_default(),
-                        index,
-                        publish.then_some(value.value.current),
-                    );
-                }
+            // Storage carries no status, so creation and destruction predict no words.
+            for (slot, value) in account.storage.changed_slots() {
+                let word = word_index(slot)
+                    .expect("the state overlay refuses slots past the last storage word");
+                write(
+                    &mut self.storage.entry(StorageKey::new(storage_account, word)).or_default(),
+                    index,
+                    publish.then_some(value.current),
+                );
             }
         }
     }
@@ -1889,6 +1862,20 @@ mod tests {
                 assert_eq!(account.current.unwrap().balance, U256::ZERO);
             }
         }
+    }
+
+    #[test]
+    fn destroyed_account_predicts_no_words() {
+        let address = Address::with_last_byte(9);
+        let mut state = PendingState::default();
+        state.insert_account(address, Some(AccountInfo { nonce: 1, ..Default::default() }), None);
+        state.insert_storage(address, U256::ZERO, U256::from(5), U256::from(5));
+        let predicted = PredictedState::default();
+        predicted.publish(0, &state);
+
+        assert_eq!(predicted.account(address, 1), Some(None));
+        // Storage carries no status, so a later transaction reads the persisted word.
+        assert_eq!(predicted.storage(account_key(&address), 0, 1), None);
     }
 
     #[test]
