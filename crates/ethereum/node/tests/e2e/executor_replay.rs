@@ -44,20 +44,14 @@ use std::sync::Arc;
 const SETTLEMENT: U256 = U256::from_limbs([1_000_000_000, 0, 0, 0]);
 
 /// Traces and intermediate roots of a block's transactions include the changes the block executor
-/// applies on top of the EVM result, so they agree with the committed state, both when the replay
-/// executes the transactions before the target and when it positions the state with the block's
-/// BAL.
+/// applies on top of the EVM result, so they agree with the committed state when the replay
+/// executes the transactions before the target.
 #[tokio::test]
 async fn replays_include_block_executor_settlement() -> eyre::Result<()> {
     reth_tracing::init_test_tracing();
 
-    let (mut node, wallet) = SettlingNode::test_setup_for(EthereumHardfork::Prague)
-        .with_node_config_modifier(|mut config| {
-            config.rpc.rpc_state_cache.cache_computed_bals = true;
-            config
-        })
-        .build_single()
-        .await?;
+    let (mut node, wallet) =
+        SettlingNode::test_setup_for(EthereumHardfork::Prague).build_single().await?;
     let provider = node.rpc_provider();
     let client = node.rpc_client().expect("the HTTP RPC server is enabled");
     let mut account = wallet.account(0);
@@ -127,11 +121,6 @@ async fn replays_include_block_executor_settlement() -> eyre::Result<()> {
         client.request::<_, Vec<B256>>("debug_intermediateRoots", (block_hash, None::<()>)).await?;
     assert_eq!(roots.len(), 2);
     assert_eq!(roots.last(), Some(&state_root));
-
-    // With the block's BAL cached, only the target transaction is executed.
-    let _: serde_json::Value = client.request("eth_getBlockAccessList", (block_hash,)).await?;
-    assert!(cache.get_recovered_block_and_maybe_bal(block_hash).await?.unwrap().1.is_some());
-    assert_eq!(trace_transactions().await?, diffs);
 
     Ok(())
 }

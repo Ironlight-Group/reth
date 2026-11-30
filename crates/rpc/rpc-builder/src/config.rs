@@ -134,8 +134,6 @@ impl RethRpcServerConfig for RpcServerArgs {
             max_receipts_bytes: self.rpc_state_cache.max_receipts_bytes,
             max_bals_bytes: self.rpc_state_cache.max_bals_bytes,
             idle_timeout: self.rpc_state_cache.idle_timeout,
-            cache_computed_bals: self.rpc_state_cache.cache_computed_bals,
-            prewarm_bals: self.rpc_state_cache.prewarm_bals,
             max_concurrent_db_requests: self.rpc_state_cache.max_concurrent_db_requests,
             max_cached_tx_hashes: self.rpc_state_cache.max_cached_tx_hashes,
         }

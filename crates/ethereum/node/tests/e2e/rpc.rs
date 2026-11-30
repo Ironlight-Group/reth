@@ -1,8 +1,6 @@
 use crate::utils::{chain_spec_with_accounts, storage_word};
 use alloy_consensus::Header;
-use alloy_eips::{
-    eip2718::Encodable2718, eip7910::EthConfig, eip7928::BlockAccessList, BlockNumberOrTag,
-};
+use alloy_eips::{eip2718::Encodable2718, eip7910::EthConfig, BlockNumberOrTag};
 use alloy_genesis::GenesisAccount;
 use alloy_primitives::{bytes, keccak256, Address, Bytes, B256, U256};
 use alloy_provider::{
@@ -27,12 +25,9 @@ use reth_chainspec::{
     EthChainSpec, EthereumHardfork, SEPOLIA,
 };
 use reth_e2e_test_utils::{
-    receipt::PendingTransactionExt,
-    test_chain_spec, test_chain_spec_builder,
-    transaction::TransactionTestContext,
-    wait::{poll_until, WAIT_TIMEOUT},
-    wallet::Wallet,
-    E2ETestSetupExt, NodeHelperType,
+    receipt::PendingTransactionExt, test_chain_spec, test_chain_spec_builder,
+    transaction::TransactionTestContext, wait::WAIT_TIMEOUT, wallet::Wallet, E2ETestSetupExt,
+    NodeHelperType,
 };
 use reth_network::{types::NatResolver, PeersInfo};
 use reth_node_builder::{NodeBuilder, NodeHandle};
@@ -121,73 +116,6 @@ async fn test_block_access_list_lookup_semantics() -> eyre::Result<()> {
         assert_eq!(error.code, i64::from(EthRpcErrorCode::ResourceNotFound.code()));
     }
 
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn test_bal_prewarming_for_transaction_replay() -> eyre::Result<()> {
-    for (cache_computed, prewarm) in [(false, false), (true, false), (false, true)] {
-        let (mut node, wallet) = EthereumNode::test_setup_for(EthereumHardfork::Cancun)
-            .with_node_config_modifier(move |mut config| {
-                config.rpc.rpc_state_cache.cache_computed_bals = cache_computed;
-                config.rpc.rpc_state_cache.prewarm_bals = prewarm.then_some(0);
-                config
-            })
-            .build_single()
-            .await?;
-        let provider = node.rpc_provider_with_wallet(wallet.signer(0));
-        let first = provider
-            .send_transaction(TransactionRequest::default().to(Address::ZERO).value(U256::ONE))
-            .await?;
-        let second = provider
-            .send_transaction(TransactionRequest::default().to(Address::ZERO).value(U256::from(2)))
-            .await?;
-        node.advance_block().await?;
-        let receipt = second.get_receipt().await?;
-        assert_eq!(receipt.transaction_index, Some(1));
-        let block_hash = receipt.block_hash.unwrap();
-        let client = node.rpc_client().unwrap();
-        let cache = node.rpc.inner.eth_api().cache();
-        let opts =
-            serde_json::json!({"tracer": "prestateTracer", "tracerConfig": {"diffMode": true}});
-        let hashes = [*first.tx_hash(), receipt.transaction_hash];
-        let mut expected = Vec::new();
-        if prewarm {
-            poll_until(format!("prewarmed block access list of block {block_hash}"), || async {
-                let (_, bal) = cache.get_recovered_block_and_maybe_bal(block_hash).await?.unwrap();
-                Ok(bal.is_some().then_some(()))
-            })
-            .await?;
-        } else {
-            assert!(cache
-                .get_recovered_block_and_maybe_bal(block_hash)
-                .await?
-                .unwrap()
-                .1
-                .is_none());
-            for hash in hashes {
-                expected.push(
-                    client
-                        .request::<_, serde_json::Value>("debug_traceTransaction", (hash, &opts))
-                        .await?,
-                );
-            }
-        }
-        let bal: BlockAccessList = client.request("eth_getBlockAccessList", (block_hash,)).await?;
-        assert!(!bal.is_empty());
-        let raw: Bytes = client.request("debug_getRawBlockAccessList", (block_hash,)).await?;
-        assert_eq!(raw.as_ref(), alloy_rlp::encode(&bal));
-        let (_, cached_bal) = cache.get_recovered_block_and_maybe_bal(block_hash).await?.unwrap();
-        assert_eq!(cached_bal.is_some(), cache_computed || prewarm);
-
-        for (index, hash) in hashes.into_iter().enumerate() {
-            let actual: serde_json::Value =
-                client.request("debug_traceTransaction", (hash, &opts)).await?;
-            if !prewarm {
-                assert_eq!(actual, expected[index]);
-            }
-        }
-    }
     Ok(())
 }
 

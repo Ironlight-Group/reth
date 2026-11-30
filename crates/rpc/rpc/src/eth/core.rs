@@ -763,7 +763,6 @@ mod tests {
             assert_eq!(actual.proof_permits, expected.proof_permits);
             assert_eq!(actual.max_batch_size, expected.max_batch_size);
             assert_eq!(actual.max_blocking_io_requests, expected.max_blocking_io_requests);
-            assert_eq!(actual.cache_computed_bals, expected.cache_computed_bals);
             assert_eq!(actual.gas_cap, expected.gas_cap);
             assert_eq!(actual.max_simulate_blocks, expected.max_simulate_blocks);
             assert_eq!(
@@ -792,7 +791,6 @@ mod tests {
             proof_permits: 3,
             max_batch_size: 5,
             max_blocking_io_requests: 7,
-            cache_computed_bals: true,
             gas_cap: 123_456,
             max_simulate_blocks: 7,
             compute_state_root_for_eth_simulate: true,
@@ -808,10 +806,6 @@ mod tests {
             NoopNetwork::default(),
             EthEvmConfig::mainnet(),
         )
-        .eth_state_cache_config(reth_rpc_eth_types::EthStateCacheConfig {
-            cache_computed_bals: true,
-            ..Default::default()
-        })
         .sender_recovery_cache(expected.sender_recovery_cache.clone())
         .proof_permits(expected.proof_permits)
         .max_batch_size(expected.max_batch_size)

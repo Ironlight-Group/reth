@@ -7,7 +7,6 @@ use reth_errors::RethError;
 use reth_evm::{database::StateProviderDatabase, BlockExecutor, ConfigureEvm};
 use reth_rpc_eth_types::{error::FromEthApiError, EthApiError};
 use reth_storage_api::{StateProvider, StateProviderFactory};
-use std::sync::Arc;
 
 use crate::{
     helpers::{LoadBlock, Trace},
@@ -65,15 +64,7 @@ pub trait GetBlockAccessList: Trace + LoadBlock {
                 let (_, bal) = executor
                     .finish_with_prepared_block_access_list()
                     .map_err(Self::Error::from_eth_err)?;
-                let Some(bal) = bal else { return Ok(None) };
-                if !eth_api.eth_api_settings().cache_computed_bals {
-                    return Ok(Some(BlockAccessList::from(bal)))
-                }
-
-                let alloy_bal = BlockAccessList::from(&bal);
-                let raw = alloy_rlp::encode(&alloy_bal).into();
-                eth_api.cache().insert_bal(block.hash(), DecodedBal::new(Arc::new(bal), raw));
-                Ok(Some(alloy_bal))
+                Ok(bal.map(BlockAccessList::from))
             })
             .await
         }
