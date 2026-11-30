@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     persistence::PersistenceAction,
     tree::{
-        error::{BlockAccessListDecodeError, InsertBlockError, InsertBlockErrorKind},
+        error::{InsertBlockErrorKind, InsertPayloadError},
         payload_validator::{BasicEngineValidator, TreeCtx, ValidationOutcome},
         persist::PersistTarget,
         persistence_state::CurrentPersistenceAction,
@@ -27,6 +27,7 @@ use reth_chain_state::{
     test_utils::TestBlockBuilder, ChainInfoHeaders, InMemoryState, NewCanonicalChain,
 };
 use reth_chainspec::{ChainSpec, HOLESKY, MAINNET};
+use reth_consensus::ConsensusError;
 use reth_engine_primitives::{
     BeaconForkChoiceUpdateError, ConsensusEngineHandle, EngineApiValidator, ForkchoiceStatus,
     NoopInvalidBlockHook, DEFAULT_BACKFILL_RUN_THRESHOLD,
@@ -468,10 +469,16 @@ pub(crate) struct ValidatorTestHarness {
 
 impl ValidatorTestHarness {
     fn new(chain_spec: Arc<ChainSpec>) -> Self {
-        let harness = TestHarness::new(chain_spec.clone());
+        let consensus = EthBeaconConsensus::new(chain_spec.clone());
+        Self::with_consensus(chain_spec, consensus)
+    }
 
-        // Create validator identical to the one in TestHarness
-        let consensus = Arc::new(EthBeaconConsensus::new(chain_spec));
+    fn with_consensus(
+        chain_spec: Arc<ChainSpec>,
+        consensus: EthBeaconConsensus<ChainSpec>,
+    ) -> Self {
+        let harness = TestHarness::new(chain_spec);
+        let consensus = Arc::new(consensus);
         let provider = harness.provider.clone();
         let payload_validator = MockEngineValidator;
         let evm_config = MockEvmConfig::default();
@@ -607,22 +614,6 @@ fn test_tree_persist_block_batch() {
         }
         _ => panic!("unexpected message: {msg:#?}"),
     }
-}
-
-#[test]
-fn block_access_list_decode_returns_invalid_with_null_latest_valid_hash() {
-    let mut test_harness = TestHarness::new(MAINNET.clone());
-    let parent_hash = test_harness.tree.state.tree_state.canonical_block_hash();
-    let block = test_harness.block_builder.generate_random_block(1, parent_hash);
-    let error = InsertBlockError::new(
-        block,
-        InsertBlockErrorKind::BlockAccessListDecode(BlockAccessListDecodeError::new(
-            alloy_rlp::Error::UnexpectedString,
-        )),
-    );
-    let status = test_harness.tree.on_insert_block_error(error).unwrap();
-    assert!(status.is_invalid());
-    assert_eq!(status.latest_valid_hash, None);
 }
 
 #[tokio::test]
@@ -2315,6 +2306,28 @@ fn test_validate_block_multiple_scenarios() {
         total_calls >= 2,
         "At least invalid block validations should have executed (got {})",
         total_calls
+    );
+}
+
+/// This fork does not validate block access lists, so the engine refuses a block that commits to
+/// one even when consensus accepts the header.
+#[test]
+fn test_validate_block_rejects_block_access_list() {
+    reth_tracing::init_test_tracing();
+
+    let consensus = EthBeaconConsensus::new(MAINNET.clone()).with_allow_bal_hashes(true);
+    let mut test_harness = ValidatorTestHarness::with_consensus(MAINNET.clone(), consensus);
+    let mut block_factory = TestBlockFactory::new(MAINNET.as_ref().clone());
+    let mut block = block_factory.create_valid_block(MAINNET.genesis_hash()).into_block();
+    block.header.block_access_list_hash = Some(B256::random());
+
+    let Err(InsertPayloadError::Block(err)) = test_harness.validate_block_direct(block.seal_slow())
+    else {
+        panic!("a block that commits to a block access list must be refused")
+    };
+    assert_matches!(
+        err.kind(),
+        InsertBlockErrorKind::Consensus(ConsensusError::BlockAccessListHashUnexpected)
     );
 }
 

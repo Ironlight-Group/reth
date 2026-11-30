@@ -47,6 +47,7 @@ async fn test_eip6780_selfdestruct_osaka() -> eyre::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "this fork does not validate block access lists (user, 2026-11-30)"]
 async fn test_eip6780_selfdestruct_amsterdam() -> eyre::Result<()> {
     run_selfdestruct_suite(EthereumHardfork::Amsterdam).await
 }

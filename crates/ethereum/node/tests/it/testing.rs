@@ -59,6 +59,7 @@ async fn testing_rpc_build_block_returns_amsterdam_payload_fields() -> eyre::Res
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "this fork does not validate block access lists (user, 2026-11-30)"]
 async fn testing_rpc_commit_block_works() -> eyre::Result<()> {
     let chain_spec = test_chain_spec(EthereumHardfork::Amsterdam);
     let (node, _) = EthereumNode::test_setup(1, chain_spec.clone())

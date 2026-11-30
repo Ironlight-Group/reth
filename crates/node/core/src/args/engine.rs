@@ -59,8 +59,6 @@ pub struct DefaultEngineValues {
     share_sparse_trie_with_payload_builder: bool,
     suppress_persistence_during_build: bool,
     persist_finalized_only: bool,
-    bal_parallel_execution_disabled: bool,
-    bal_parallel_state_root_disabled: bool,
 }
 
 impl DefaultEngineValues {
@@ -256,18 +254,6 @@ impl DefaultEngineValues {
         self.persist_finalized_only = v;
         self
     }
-
-    /// Set whether to disable BAL-based parallel execution by default
-    pub const fn with_bal_parallel_execution_disabled(mut self, v: bool) -> Self {
-        self.bal_parallel_execution_disabled = v;
-        self
-    }
-
-    /// Set whether to disable BAL-driven parallel state root by default
-    pub const fn with_bal_parallel_state_root_disabled(mut self, v: bool) -> Self {
-        self.bal_parallel_state_root_disabled = v;
-        self
-    }
 }
 
 impl Default for DefaultEngineValues {
@@ -303,8 +289,6 @@ impl Default for DefaultEngineValues {
             share_sparse_trie_with_payload_builder: false,
             suppress_persistence_during_build: false,
             persist_finalized_only: false,
-            bal_parallel_execution_disabled: false,
-            bal_parallel_state_root_disabled: false,
         }
     }
 }
@@ -574,20 +558,6 @@ pub struct EngineArgs {
     )]
     pub persist_finalized_only: bool,
 
-    /// Disable BAL (Block Access List, EIP-7928) based parallel execution.
-    #[arg(long = "engine.disable-bal-parallel-execution", default_value_t = DefaultEngineValues::get_global().bal_parallel_execution_disabled)]
-    pub bal_parallel_execution_disabled: bool,
-
-    /// Disable BAL-driven parallel state root computation. This is only valid together with
-    /// `--engine.disable-bal-parallel-execution`.
-    #[arg(long = "engine.disable-bal-parallel-state-root", default_value_t = DefaultEngineValues::get_global().bal_parallel_state_root_disabled)]
-    pub bal_parallel_state_root_disabled: bool,
-
-    /// Disable BAL (Block Access List) storage prefetch IO during prewarming. When set, BAL
-    /// storage slots are not read into the execution cache.
-    #[arg(long = "engine.disable-bal-batch-io", default_value_t = false)]
-    pub disable_bal_batch_io: bool,
-
     /// Reuse transaction prewarming results during block execution instead of executing
     /// transactions again when their prewarm reads are still valid.
     #[arg(
@@ -644,8 +614,6 @@ impl Default for EngineArgs {
             share_sparse_trie_with_payload_builder,
             suppress_persistence_during_build,
             persist_finalized_only,
-            bal_parallel_execution_disabled,
-            bal_parallel_state_root_disabled,
         } = DefaultEngineValues::get_global().clone();
         Self {
             persistence_threshold,
@@ -681,9 +649,6 @@ impl Default for EngineArgs {
             share_sparse_trie_with_payload_builder,
             suppress_persistence_during_build,
             persist_finalized_only,
-            bal_parallel_execution_disabled,
-            bal_parallel_state_root_disabled,
-            disable_bal_batch_io: false,
             prewarm_reuse: false,
             #[cfg(feature = "trie-debug")]
             proof_jitter: None,
@@ -748,10 +713,6 @@ impl EngineArgs {
             !self.state_cache_disabled || !self.txpool_prewarming_enabled,
             "--engine.txpool-prewarming conflicts with --engine.disable-state-cache"
         );
-        ensure!(
-            self.bal_parallel_execution_disabled || !self.bal_parallel_state_root_disabled,
-            "--engine.disable-bal-parallel-state-root requires --engine.disable-bal-parallel-execution because BAL parallel execution depends on BAL prewarm state-root updates"
-        );
         Ok(())
     }
 
@@ -791,9 +752,6 @@ impl EngineArgs {
             )
             .with_suppress_persistence_during_build(self.suppress_persistence_during_build)
             .with_persist_finalized_only(self.persist_finalized_only)
-            .without_bal_parallel_execution(self.bal_parallel_execution_disabled)
-            .without_bal_parallel_state_root(self.bal_parallel_state_root_disabled)
-            .without_bal_batch_io(self.disable_bal_batch_io)
             .with_prewarm_reuse(self.prewarm_reuse);
         #[cfg(feature = "trie-debug")]
         let config = config.with_proof_jitter(self.proof_jitter);
@@ -1004,9 +962,6 @@ mod tests {
             share_sparse_trie_with_payload_builder: false,
             suppress_persistence_during_build: false,
             persist_finalized_only: false,
-            bal_parallel_execution_disabled: true,
-            bal_parallel_state_root_disabled: true,
-            disable_bal_batch_io: true,
             prewarm_reuse: true,
             #[cfg(feature = "trie-debug")]
             proof_jitter: None,
@@ -1051,9 +1006,6 @@ mod tests {
             "--engine.disable-sparse-trie-cache-pruning",
             "--engine.state-root-task-timeout",
             "2s",
-            "--engine.disable-bal-parallel-execution",
-            "--engine.disable-bal-parallel-state-root",
-            "--engine.disable-bal-batch-io",
             "--engine.prewarm-reuse",
         ])
         .args;
@@ -1177,19 +1129,6 @@ mod tests {
         ]);
 
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn validate_rejects_bal_parallel_execution_without_bal_parallel_state_root() {
-        let args = EngineArgs {
-            bal_parallel_execution_disabled: false,
-            bal_parallel_state_root_disabled: true,
-            ..EngineArgs::default()
-        };
-
-        let err = args.validate().unwrap_err().to_string();
-        assert!(err.contains("engine.disable-bal-parallel-state-root"));
-        assert!(err.contains("engine.disable-bal-parallel-execution"));
     }
 
     #[test]

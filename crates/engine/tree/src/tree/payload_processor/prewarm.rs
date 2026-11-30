@@ -14,21 +14,18 @@
 //!    transactions again
 
 use super::{
-    bal_prewarm_pool::BalPrewarmPool,
     reuse::{BalanceTracker, PoolTx, PrewarmResults, RecordingDb, RecordingHandle, SpeculativeTx},
-    StateRootHintStream, StateRootUpdateStream,
+    StateRootHintStream,
 };
 use crate::tree::{
     CachedStateCacheMetrics, CachedStateMetrics, CachedStateProvider, ExecutionEnv,
     PayloadExecutionCache, SavedCache,
 };
 use alloy_consensus::transaction::TxHashRef;
-use alloy_eip7928::bal::DecodedBal;
 use alloy_eips::eip4895::Withdrawal;
 use alloy_primitives::keccak256;
 use evm2::evm::Database;
 use metrics::{Counter, Gauge, Histogram};
-use rayon::prelude::*;
 use reth_evm::{
     database::StateProviderDatabase, precompile_cache::PrecompileCacheMap, ConfigureEvm,
     Evm as EvmInstance, EvmEnv, EvmEnvFor, EvmFor, EvmTypesFor, ExecutableTxFor, RecoveredTx,
@@ -38,9 +35,8 @@ use reth_metrics::Metrics;
 use reth_primitives_traits::{FastInstant as Instant, NodePrimitives};
 use reth_provider::{
     BlockExecutionOutput, BlockNumReader, ChangeSetReader, DatabaseProviderFactory,
-    DatabaseProviderROFactory, EvmStateProvider, EvmStateProviderBox, HistoryReader,
-    PruneCheckpointReader, StageCheckpointReader, StateProvider, StorageChangeSetReader,
-    StorageSettingsCache,
+    DatabaseProviderROFactory, EvmStateProviderBox, HistoryReader, PruneCheckpointReader,
+    StageCheckpointReader, StateProvider, StorageChangeSetReader, StorageSettingsCache,
 };
 use reth_storage_overlay::OverlayStateProviderFactory;
 use reth_tasks::{Runtime, WorkerStatefulPool};
@@ -53,7 +49,6 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::oneshot;
 use tracing::{debug, debug_span, instrument, trace, trace_span, warn, Span};
 
 /// Maximum number of consecutive rounds that execute stale prewarm results again.
@@ -66,7 +61,7 @@ const REFRESH_WINDOW: usize = 64;
 /// How often refreshing checks whether block execution published actual writes.
 const REFRESH_POLL_INTERVAL: Duration = Duration::from_micros(50);
 
-/// Determines the prewarming mode: transaction-based, BAL-based, or skipped.
+/// Determines the prewarming mode: transaction-based or skipped.
 ///
 /// Each variant carries the state-root capability its producers use, so the capability dies
 /// with the workers instead of outliving them.
@@ -78,13 +73,6 @@ pub enum PrewarmMode<Tx> {
         pending: Receiver<(usize, Tx)>,
         /// Best-effort access hints emitted by the prewarm workers.
         hints: Option<StateRootHintStream>,
-    },
-    /// Prewarm by prefetching slots from a Block Access List.
-    BlockAccessList {
-        /// The decoded block access list.
-        bal: Arc<DecodedBal>,
-        /// Authoritative pre-hashed updates derived from the BAL.
-        updates: Option<StateRootUpdateStream>,
     },
     /// Transaction prewarming is skipped (e.g. small blocks where the overhead exceeds the
     /// benefit). No workers are spawned.
@@ -527,118 +515,6 @@ where
         }
     }
 
-    /// Runs BAL-based prewarming and state-root streaming inline.
-    ///
-    /// Spawns two halves concurrently on separate pools, then waits for both to complete:
-    /// 1. Hashed state streaming on the BAL streaming pool so storage updates can reach the
-    ///    state-root job before account reads finish.
-    /// 2. Storage prefetch on the prewarming pool to populate the execution cache, unless BAL batch
-    ///    I/O is disabled.
-    #[instrument(level = "debug", target = "engine::tree::payload_processor::prewarm", skip_all)]
-    fn run_bal_prewarm(
-        &self,
-        decoded_bal: Arc<DecodedBal>,
-        actions_tx: Sender<PrewarmTaskEvent<N::Receipt>>,
-        hashed_update_stream: Option<StateRootUpdateStream>,
-    ) {
-        let bal = decoded_bal.as_bal();
-        if bal.is_empty() {
-            if let Some(hashed_update_stream) = hashed_update_stream {
-                hashed_update_stream.finish();
-            }
-            let _ =
-                actions_tx.send(PrewarmTaskEvent::FinishedTxExecution { executed_transactions: 0 });
-            return;
-        }
-
-        trace!(
-            target: "engine::tree::payload_processor::prewarm",
-            accounts = bal.len(),
-            "Starting BAL prewarm"
-        );
-
-        let ctx = self.ctx.clone();
-        let parent_span = Span::current();
-        let stream_parent_span = parent_span;
-        let prefetch_bal = Arc::clone(&decoded_bal);
-        let stream_bal = Arc::clone(&decoded_bal);
-        let (stream_tx, stream_rx) = oneshot::channel();
-
-        if let Some(hashed_update_stream) = hashed_update_stream {
-            let ctx = ctx.clone();
-            let pool = Arc::clone(self.executor.bal_streaming_pool());
-            self.executor.bal_streaming_pool().spawn(move || {
-                let branch_span = debug_span!(
-                    target: "engine::tree::payload_processor::prewarm",
-                    parent: &stream_parent_span,
-                    "bal_hashed_state_stream",
-                    bal_accounts = stream_bal.as_bal().len(),
-                );
-                let parent_span = branch_span.clone();
-                let _span = branch_span.entered();
-
-                {
-                    let pool = WorkerStatefulPool::new(pool);
-                    stream_bal.as_bal().par_iter().for_each(|account_changes| {
-                        pool.get_or_init(
-                            || None,
-                            |provider| {
-                                ctx.send_bal_hashed_state(
-                                    &parent_span,
-                                    provider,
-                                    account_changes,
-                                    &hashed_update_stream,
-                                );
-                            },
-                        );
-                    });
-                }
-                hashed_update_stream.finish();
-                let _ = stream_tx.send(());
-            });
-        } else {
-            let _ = stream_tx.send(());
-        }
-
-        if let Some(saved_cache) = ctx.saved_cache &&
-            !ctx.disable_bal_batch_io &&
-            let Some(pool) = ctx.bal_prewarm_pool.as_ref()
-        {
-            // If
-            //
-            // - BAL path is enabled (and so bal_prewarm_pool is present),
-            // - dispatch_bal_batch_io is false
-            // - execution cache is not disabled
-            //
-            // we launch prewarming of the BAL accounts. Storage and bytecode are loaded on demand
-            // during execution.
-            //
-            // This runs side-by-side with the parallel transaction execution reducing the time it
-            // spends blocking on the data.
-            let caches = saved_cache.cache().clone();
-            let state_provider_factory = ctx.provider.clone();
-            let build = Arc::new(move || {
-                state_provider_factory.database_provider_ro().map(|provider| {
-                    Box::new(provider.into_evm_state_provider()) as EvmStateProviderBox
-                })
-            });
-
-            pool.begin_block(build, caches, ctx.env.txpool_snapshot.clone());
-            let dispatch_start = Instant::now();
-            for account in prefetch_bal.as_bal() {
-                pool.warm_account(account.address);
-            }
-            ctx.metrics.bal_slot_iteration_duration.record(dispatch_start.elapsed());
-            pool.end_block();
-        }
-
-        stream_rx
-            .blocking_recv()
-            .expect("BAL hashed-state streaming task dropped without signaling completion");
-
-        let _ = actions_tx.send(PrewarmTaskEvent::FinishedTxExecution { executed_transactions: 0 });
-    }
-
     /// Executes the task.
     ///
     /// This will execute the transactions until all transactions have been processed or the task
@@ -660,9 +536,6 @@ where
         match mode {
             PrewarmMode::Transactions { pending, hints } => {
                 self.spawn_txs_prewarm(pending, actions_tx, hints);
-            }
-            PrewarmMode::BlockAccessList { bal, updates } => {
-                self.run_bal_prewarm(bal, actions_tx, updates);
             }
             PrewarmMode::Skipped => {
                 let _ = actions_tx
@@ -731,9 +604,6 @@ where
     pub saved_cache: Option<SavedCache>,
     /// Provider to obtain the state
     pub provider: OverlayStateProviderFactory<P, N>,
-    /// Dedicated blocking pool for warming the BAL read-set. `Some` only on the BAL parallel
-    /// execution path; the pool is owned by the [`PayloadProcessor`](super::PayloadProcessor).
-    pub(crate) bal_prewarm_pool: Option<Arc<BalPrewarmPool>>,
     /// The metrics for the prewarm task.
     pub metrics: PrewarmMetrics,
     /// Metrics for the execution cache.
@@ -751,11 +621,6 @@ where
     pub precompile_cache_disabled: bool,
     /// The precompile cache map.
     pub precompile_cache_map: PrecompileCacheMap<SpecFor<Evm>>,
-    /// Whether to disable BAL-driven parallel state root computation.
-    /// Only valid when BAL parallel execution is also disabled.
-    pub disable_bal_parallel_state_root: bool,
-    /// Whether BAL state prefetching during prewarm is disabled.
-    pub disable_bal_batch_io: bool,
     /// Results of transaction prewarming that block execution may reuse, `None` if disabled.
     pub(crate) prewarm_results: Option<Arc<PrewarmResults<EvmTypesFor<Evm>>>>,
 }
@@ -851,111 +716,6 @@ where
     pub fn stop(&self) {
         self.terminate_execution.store(true, Ordering::Relaxed);
     }
-
-    /// Hashes and streams a single BAL account's state to the state-root job's hashed-update
-    /// stream.
-    ///
-    /// For each changed account, storage slots are hashed and sent immediately, then the account
-    /// is sent as a separate update. The parent account is read only when the BAL did not provide
-    /// all account leaf fields needed for state-root computation.
-    ///
-    /// The `provider` is lazily initialized on first call and reused across accounts on the same
-    /// thread.
-    fn send_bal_hashed_state(
-        &self,
-        parent_span: &Span,
-        provider: &mut Option<EvmStateProviderBox>,
-        account_changes: &alloy_eip7928::AccountChanges,
-        hashed_update_stream: &StateRootUpdateStream,
-    ) {
-        if self.disable_bal_parallel_state_root {
-            return;
-        }
-        let address = account_changes.address;
-        let mut hashed_address = None;
-        let account_info = account_changes.account_info();
-
-        if !account_info.changes_state_root(account_changes) {
-            return;
-        }
-
-        // If there are any storage changes we can assume that the resulting account info will be
-        // non-empty, so the account will exist, and therefore we can pre-emptively send out storage
-        // changes to start processing them before potentially hitting the db in the next step.
-        if account_changes.has_storage_changes() {
-            let hashed_address = *hashed_address.get_or_insert_with(|| keccak256(address));
-            let storage_map = reth_trie::HashedStorage::from_iter(
-                account_changes
-                    .storage_post_states()
-                    .map(|(slot, value)| (keccak256(slot.to_be_bytes::<32>()), value)),
-            );
-
-            let mut hashed_state = reth_trie::HashedPostState::default();
-            hashed_state.storages.insert(hashed_address, storage_map);
-            hashed_update_stream.on_hashed_state_update(hashed_state);
-        }
-
-        let existing_account = if account_info.is_complete() {
-            None
-        } else {
-            if provider.is_none() {
-                let _span = debug_span!(
-                    target: "engine::tree::payload_processor::prewarm",
-                    parent: parent_span,
-                    "bal_hashed_state_provider_init",
-                    has_saved_cache = !self.disable_bal_batch_io && self.saved_cache.is_some(),
-                )
-                .entered();
-
-                let inner = match self.provider.database_provider_ro() {
-                    Ok(p) => p.into_evm_state_provider(),
-                    Err(err) => {
-                        warn!(
-                            target: "engine::tree::payload_processor::prewarm",
-                            ?err,
-                            "Failed to build provider for BAL account reads"
-                        );
-                        return;
-                    }
-                };
-                let boxed: EvmStateProviderBox =
-                    match (self.disable_bal_batch_io, &self.saved_cache) {
-                        (false, Some(saved)) => {
-                            let caches = saved.cache().clone();
-                            Box::new(
-                                CachedStateProvider::new_prewarm(inner, caches)
-                                    .with_txpool_snapshot(self.env.txpool_snapshot.clone()),
-                            )
-                        }
-                        _ => Box::new(inner),
-                    };
-                *provider = Some(boxed);
-            }
-            let account_reader = provider.as_ref().expect("provider just initialized");
-            account_reader.basic_account(&address).ok().flatten()
-        };
-
-        let mut account = existing_account.unwrap_or_default();
-        account.apply_bal_info(account_info);
-        let hashed_address = hashed_address.unwrap_or_else(|| keccak256(address));
-
-        // It is possible for the resulting account info to be empty. This can happen when, in the
-        // same block:
-        // * tx1: A new account is funded
-        // * tx2: CREATE2 is called on the new account, SELFDESTRUCT is called within the init code
-        //
-        // In this case the account will have only balance_changes, one for funding and the second
-        // setting balance back to zero. The resulting account is fully empty, we mark it as None
-        // with no storage changes to indicate that it should be deleted if nothing else.
-        //
-        // We assume that if the account info is all zero then it can't have storage, so we don't
-        // have to explicitly check for empty storage.
-        let account = (!account.is_empty()).then_some(account);
-
-        let mut hashed_state = reth_trie::HashedPostState::default();
-        hashed_state.accounts.insert(hashed_address, account);
-        hashed_update_stream.on_hashed_state_update(hashed_state);
-    }
 }
 
 /// Returns [`MultiProofTargetsV2`] for withdrawal addresses.
@@ -1029,8 +789,6 @@ pub struct PrewarmMetrics {
     /// Counter for transactions seeded with results of pool transactions instead of being
     /// executed.
     pub(crate) seeded_transactions: Counter,
-    /// A histogram of BAL slot iteration duration during prefetching
-    pub(crate) bal_slot_iteration_duration: Histogram,
 }
 
 #[cfg(test)]
@@ -1064,7 +822,6 @@ mod tests {
                 MockEthProvider::default(),
                 OverlayManager::default().overlay_builder(B256::ZERO),
             ),
-            bal_prewarm_pool: None,
             metrics: PrewarmMetrics::default(),
             cache_metrics: None,
             cache_state_metrics: None,
@@ -1072,8 +829,6 @@ mod tests {
             executed_tx_index: Arc::new(AtomicUsize::new(0)),
             precompile_cache_disabled: false,
             precompile_cache_map: PrecompileCacheMap::default(),
-            disable_bal_parallel_state_root: false,
-            disable_bal_batch_io: false,
             prewarm_results: None,
         };
         let (task, actions_tx) =
@@ -1127,7 +882,6 @@ mod tests {
                     provider.clone(),
                     OverlayManager::default().overlay_builder(B256::ZERO),
                 ),
-                bal_prewarm_pool: None,
                 metrics: PrewarmMetrics::default(),
                 cache_metrics: None,
                 cache_state_metrics: None,
@@ -1135,8 +889,6 @@ mod tests {
                 executed_tx_index: Arc::new(AtomicUsize::new(0)),
                 precompile_cache_disabled: false,
                 precompile_cache_map: PrecompileCacheMap::default(),
-                disable_bal_parallel_state_root: false,
-                disable_bal_batch_io: false,
                 prewarm_results: Some(Arc::clone(&results)),
             };
             let tx =
@@ -1216,7 +968,6 @@ mod tests {
                 MockEthProvider::default(),
                 OverlayManager::default().overlay_builder(B256::ZERO),
             ),
-            bal_prewarm_pool: None,
             metrics: PrewarmMetrics {
                 cache_saving_duration: saving_duration,
                 ..Default::default()
@@ -1227,8 +978,6 @@ mod tests {
             executed_tx_index: Arc::new(AtomicUsize::new(0)),
             precompile_cache_disabled: false,
             precompile_cache_map: PrecompileCacheMap::default(),
-            disable_bal_parallel_state_root: false,
-            disable_bal_batch_io: false,
             prewarm_results: None,
         }
     }

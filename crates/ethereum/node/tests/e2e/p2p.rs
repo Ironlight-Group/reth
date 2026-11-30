@@ -110,6 +110,7 @@ async fn can_sync() -> eyre::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "this fork does not validate block access lists (user, 2026-11-30)"]
 async fn rejects_downloaded_block_with_invalid_bal_hash() -> eyre::Result<()> {
     reth_tracing::init_test_tracing();
 

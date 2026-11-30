@@ -429,6 +429,7 @@ async fn test_engine_ssz_proxy_blob_revisions() -> eyre::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "this fork does not validate block access lists (user, 2026-11-30)"]
 async fn test_engine_ssz_proxy_returns_canonical_witness() -> eyre::Result<()> {
     let chain_spec = test_chain_spec(EthereumHardfork::Amsterdam);
     let genesis_hash = chain_spec.genesis_hash();
@@ -678,6 +679,7 @@ async fn test_engine_ssz_custom_engine_and_middleware() -> eyre::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "this fork does not validate block access lists (user, 2026-11-30)"]
 async fn test_engine_ssz_witness_requires_provider_parent_state() -> eyre::Result<()> {
     let (mut nodes, _) =
         EthereumNode::test_setup_for(EthereumHardfork::Amsterdam).with_num_nodes(2).build().await?;

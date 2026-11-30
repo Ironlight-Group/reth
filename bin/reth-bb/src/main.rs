@@ -26,7 +26,6 @@ use reth_node_builder::{
     rpc::{NoopEngineApiBuilder, PayloadValidatorBuilder, RpcAddOns},
     BuilderContext, Node, NodeAdapter,
 };
-use reth_node_core::args::DefaultEngineValues;
 use reth_node_ethereum::{
     EthPayloadTypes, EthereumEngineValidator, EthereumEthApiBuilder, EthereumExecutorBuilder,
     EthereumNetworkBuilder, EthereumNode, EthereumPayloadBuilder, EthereumPoolBuilder,
@@ -238,8 +237,6 @@ fn main() {
     if std::env::var_os("RUST_BACKTRACE").is_none() {
         unsafe { std::env::set_var("RUST_BACKTRACE", "1") };
     }
-
-    let _ = DefaultEngineValues::default().with_bal_parallel_execution_disabled(false).try_init();
 
     if let Err(err) = Cli::<EthereumChainSpecParser>::parse().run(async move |builder, _| {
         info!(target: "reth::cli", "Launching big block node");
