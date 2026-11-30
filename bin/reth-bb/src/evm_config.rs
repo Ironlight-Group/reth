@@ -4,7 +4,7 @@ pub(crate) use reth_engine_primitives::BigBlockData;
 
 use alloy_consensus::Header;
 use alloy_eips::Decodable2718;
-use alloy_primitives::{Bytes, U256};
+use alloy_primitives::{Address, Bytes, U256};
 use alloy_rpc_types::engine::ExecutionData;
 use core::convert::Infallible;
 use reth_chainspec::{ChainSpec, EthChainSpec, EthereumHardforks};
@@ -151,6 +151,7 @@ where
     fn context_for_payload<'a>(
         &self,
         payload: &'a BigBlockData<ExecutionData>,
+        senders: &'a [Address],
     ) -> Result<ExecutionCtxFor<'a, Self>, Self::Error> {
         assert!(!payload.env_switches.is_empty(), "big-block payload has no segments");
 
@@ -158,9 +159,10 @@ where
         let mut segments = Vec::with_capacity(payload.env_switches.len());
         for data in &payload.env_switches {
             let evm_env = self.inner.evm_env_for_payload(data)?;
-            let ctx = self.inner.context_for_payload(data)?;
+            let end_tx = start_tx + data.payload.transactions().len();
+            let ctx = self.inner.context_for_payload(data, &senders[start_tx..end_tx])?;
             segments.push(EthBigBlockSegment { start_tx, evm_env, ctx });
-            start_tx += data.payload.transactions().len();
+            start_tx = end_tx;
         }
 
         Ok(EthBigBlockPlan::new(segments, payload.prior_block_hashes.clone(), start_tx))
@@ -243,7 +245,7 @@ mod tests {
         assert!(evm.transact(&tx).unwrap().discard().status);
         assert_eq!(evm.block().gas_limit, U256::from(60_000_000));
         assert!(config
-            .context_for_payload(&payload)
+            .context_for_payload(&payload, &[])
             .unwrap()
             .segments
             .iter()

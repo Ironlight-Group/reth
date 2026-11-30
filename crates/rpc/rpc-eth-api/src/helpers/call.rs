@@ -770,7 +770,7 @@ pub trait Call:
 
                 let ctx = this
                     .evm_config()
-                    .context_for_block_with_senders(block.sealed_block(), block.senders())
+                    .context_for_block(block.sealed_block(), block.senders())
                     .map_err(RethError::other)
                     .map_err(Self::Error::from_eth_err)?;
                 let changes = this
@@ -842,7 +842,7 @@ pub trait Call:
     ) -> Result<BlockExecutorFor<'a, Self::Evm>, Self::Error> {
         let ctx = self
             .evm_config()
-            .context_for_block_with_senders(block.sealed_block(), block.senders())
+            .context_for_block(block.sealed_block(), block.senders())
             .map_err(RethError::other)
             .map_err(Self::Error::from_eth_err)?;
         let evm = self.evm_config().evm_with_env(db, evm_env);
