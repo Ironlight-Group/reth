@@ -36,6 +36,20 @@ fn is_unimplemented(err: TransportError) -> bool {
     })
 }
 
+/// Whether the error is the refusal of an `eth_` storage method: storage is keyed by account id,
+/// which no address names.
+fn is_storage_refused(err: &TransportError) -> bool {
+    err.as_error_resp().is_some_and(|payload| {
+        payload.code == i64::from(ErrorCode::InternalError.code()) &&
+            payload.message.contains("storage is keyed by account id")
+    })
+}
+
+async fn assert_storage_refused(client: &RpcClient, params: impl RpcSend) {
+    let err = client.request::<_, B256>("eth_getStorageAt", params).await.unwrap_err();
+    assert!(is_storage_refused(&err), "{err:?}");
+}
+
 fn is_invalid_params(err: &TransportError) -> bool {
     err.as_error_resp()
         .is_some_and(|payload| payload.code == i64::from(ErrorCode::InvalidParams.code()))
@@ -198,10 +212,7 @@ async fn test_basic_eth_calls(client: &RpcClient) {
         .unwrap();
     client.request::<_, U256>("eth_getBalance", (address, None::<BlockId>)).await.unwrap();
     client.request::<_, U256>("eth_getTransactionCount", (address, None::<BlockId>)).await.unwrap();
-    client
-        .request::<_, B256>("eth_getStorageAt", (address, U256::default(), None::<BlockId>))
-        .await
-        .unwrap();
+    assert_storage_refused(client, (address, U256::default(), None::<BlockId>)).await;
     client.request::<_, Option<Block>>("eth_getBlockByHash", (hash, false)).await.unwrap();
     client
         .request::<_, Option<Block>>("eth_getBlockByNumber", (block_number, false))
@@ -1452,69 +1463,24 @@ async fn test_eth_get_balance_rpc_call() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_eth_get_storage_at_rpc_call() {
+async fn test_eth_get_storage_at_refused() {
     reth_tracing::init_test_tracing();
 
     // Launch HTTP server with the specified RPC module
     let handle = launch_http(vec![RethRpcModule::Eth]).await;
     let client = handle.http_client().unwrap();
 
-    // Vec of block number items
-    let block_number = vec!["latest", "earliest", "pending", "0x2"];
-
-    // Iterate over test cases
-    for param in block_number {
-        // Requesting storage at a given address with proper fields
-        test_rpc_call_ok::<Bytes>(
-            &client,
-            "eth_getStorageAt",
-            rpc_params![
-                "0x295a70b2de5e3953354a6a8344e616ed314d7251", // Address
-                "0x0",                                        // Position in the storage
-                param                                         // Block number or tag
-            ],
-        )
-        .await;
+    let address = "0x295a70b2de5e3953354a6a8344e616ed314d7251";
+    for block in ["latest", "earliest", "pending", "0x2"] {
+        assert_storage_refused(&client, rpc_params![address, "0x0", block]).await;
     }
+    assert_storage_refused(&client, rpc_params![address, "0x0", "latest", true]).await;
+    assert_storage_refused(&client, rpc_params![address, "0x0"]).await;
 
-    // Requesting storage at a given address with additional fields
-    test_rpc_call_ok::<Bytes>(
-        &client,
-        "eth_getStorageAt",
-        rpc_params![
-            "0x295a70b2de5e3953354a6a8344e616ed314d7251", // Address
-            "0x0",                                        // Position in the storage
-            "latest",                                     // Block number or tag
-            true                                          // Additional field
-        ],
-    )
-    .await;
-
-    // Requesting storage at a given address without block number which is optional
-    test_rpc_call_ok::<Bytes>(
-        &client,
-        "eth_getStorageAt",
-        rpc_params![
-            "0x295a70b2de5e3953354a6a8344e616ed314d7251", // Address
-            "0x0"                                         // Position in the storage
-        ],
-    )
-    .await;
-
-    // Requesting storage at a given address with no field
-    test_rpc_call_err::<Bytes>(&client, "eth_getStorageAt", rpc_params![]).await;
-
-    // Requesting storage at a given address with wrong fields
-    test_rpc_call_err::<Bytes>(
-        &client,
-        "eth_getStorageAt",
-        rpc_params![
-            "0x295a70b2de5e3953354a6a8344e616ed314d7251", // Address
-            "0x0",                                        // Position in the storage
-            "not_valid_block_number"                      // Block number or tag
-        ],
-    )
-    .await;
+    for params in [rpc_params![], rpc_params![address, "0x0", "not_valid_block_number"]] {
+        let err = client.request::<_, B256>("eth_getStorageAt", params).await.unwrap_err();
+        assert!(is_invalid_params(&err), "{err:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

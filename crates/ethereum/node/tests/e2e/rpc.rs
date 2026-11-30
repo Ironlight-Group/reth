@@ -1,4 +1,4 @@
-use crate::utils::chain_spec_with_accounts;
+use crate::utils::{chain_spec_with_accounts, storage_word};
 use alloy_consensus::Header;
 use alloy_eips::{
     eip2718::Encodable2718, eip7910::EthConfig, eip7928::BlockAccessList, BlockNumberOrTag,
@@ -1161,7 +1161,7 @@ async fn test_test_account_tx_builder() -> eyre::Result<()> {
     assert!(call_receipt.status());
     assert_eq!(call_receipt.block_number, receipt.block_number);
 
-    assert_eq!(provider.get_storage_at(contract, U256::ZERO).await?, value);
+    assert_eq!(storage_word(&node, contract, 0)?, value);
     assert_eq!(provider.get_balance(recipient).await?, U256::from(7));
     assert_eq!(provider.get_transaction_count(account.address()).await?, account.nonce());
     assert_eq!(account.nonce(), 3);

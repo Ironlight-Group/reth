@@ -16,10 +16,23 @@ use reth_chainspec::{ChainSpec, ChainSpecBuilder};
 use reth_e2e_test_utils::{node::Finality, wallet::Wallet, NodeHelperType};
 use reth_ethereum_primitives::TxType;
 use reth_node_ethereum::EthereumNode;
+use reth_primitives_traits::{account_key, WordIndex};
+use reth_provider::{StateProvider, StateProviderFactory};
 use reth_rpc_builder::auth::AuthServerHandle;
 use reth_rpc_layer::secret_to_bearer_header;
 use ssz::{Decode, Encode};
 use std::sync::Arc;
+
+/// Reads a storage word of the account at `address` from the node's latest state.
+///
+/// Storage is keyed by account id and word index, so `eth_getStorageAt` refuses it.
+pub(crate) fn storage_word(
+    node: &NodeHelperType<EthereumNode>,
+    address: Address,
+    word: WordIndex,
+) -> eyre::Result<U256> {
+    Ok(node.inner.provider.latest()?.storage(account_key(&address), word)?.unwrap_or_default())
+}
 
 /// Advances node by producing blocks with random transactions.
 ///
