@@ -5,12 +5,13 @@ use alloy_eip7928::{bal::DecodedBal, BlockAccessIndex};
 use alloy_primitives::{map::DefaultHashBuilder, Bytes, U256};
 use alloy_rpc_types_eth::{state::StateOverride, BlockOverrides};
 use evm2::{
+    account_key,
     bytecode::{Bytecode, BytecodeDecodeError},
     constants::MAX_CODE_SIZE_AMSTERDAM,
     evm::{
         AccountChangeRef, Bal as EvmBal, CacheDB, Db, DynDatabase, StateChangeSink, StorageChange,
     },
-    account_key, word_index,
+    word_index,
 };
 use fixed_cache::Cache;
 use reth_evm::{database::StateProviderDatabase, BundleState, EvmEnv};
@@ -173,12 +174,8 @@ pub fn apply_state_overrides_with_state<DB: DynDatabase>(
                     })?;
                     let original =
                         db.get_storage(&account, &word).map_err(StateOverrideError::Database)?;
-                    let Ok(()) = changes.storage(StorageChange {
-                        account,
-                        word,
-                        original,
-                        current,
-                    });
+                    let Ok(()) =
+                        changes.storage(StorageChange { account, word, original, current });
                 }
                 db.insert_account_storage(&address, &key, &current);
             }
@@ -228,9 +225,22 @@ pub fn attach_bal_before_tx<DB: DynDatabase>(
     bal: &DecodedBal<Arc<EvmBal>>,
     tx_index: usize,
 ) {
+    let index = BlockAccessIndex::from_tx_index(tx_index as u64);
+    // Storage reads name an account id, which the address-keyed BAL cannot answer for, so the
+    // cache holds each BAL slot at `index` instead.
+    for (address, account) in &bal.as_bal().accounts {
+        let storage = db.cache.storage.entry(account_key(address)).or_default();
+        for (slot, changes) in &account.storage.storage {
+            let Ok(word) = word_index(slot) else { continue };
+            match changes.get(index) {
+                Some(value) => storage.slots.insert(word, *value),
+                None => storage.slots.remove(&word),
+            };
+        }
+    }
     db.bal_context.set_bal(bal.as_bal().clone());
     db.bal_context.set_allow_db_fallback(true);
-    db.bal_context.set_bal_index(BlockAccessIndex::from_tx_index(tx_index as u64));
+    db.bal_context.set_bal_index(index);
 }
 
 #[cfg(test)]
@@ -241,6 +251,12 @@ mod tests {
     use alloy_primitives::{keccak256, Address, Bytes, B256, U256};
     use alloy_rpc_types_eth::state::AccountOverride;
     use evm2::evm::{AccountBal, AccountInfo, Bal, BalChanges, InMemoryDB};
+    use reth_primitives_traits::{account_key, WordIndex};
+
+    /// The word index of a slot below 2^32.
+    fn word(slot: U256) -> WordIndex {
+        slot.to()
+    }
 
     #[test]
     fn state_overrides_remove_accounts_left_empty() {
@@ -274,7 +290,7 @@ mod tests {
 
         // An existing account touched into emptiness is removed under EIP-161, with its storage.
         assert_eq!(state.get_account(&emptied).unwrap(), None);
-        assert_eq!(state.get_storage(&emptied, &slot).unwrap(), U256::ZERO);
+        assert_eq!(state.get_storage(&account_key(&emptied), &word(slot)).unwrap(), U256::ZERO);
         let removed = bundle.account(&emptied).unwrap();
         assert_eq!(removed.info, None);
         assert!(removed.was_destroyed());
@@ -282,7 +298,7 @@ mod tests {
         assert!(bundle.account(&absent).is_none());
         // A full storage replacement materializes the account even when it is left empty.
         assert_eq!(state.get_account(&replaced).unwrap(), Some(AccountInfo::default()));
-        assert_eq!(state.get_storage(&replaced, &slot).unwrap(), U256::ZERO);
+        assert_eq!(state.get_storage(&account_key(&replaced), &word(slot)).unwrap(), U256::ZERO);
         assert!(bundle
             .account(&replaced)
             .unwrap()
@@ -343,12 +359,18 @@ mod tests {
 
         // before tx 0, none of the block's writes are visible
         attach_bal_before_tx(&mut state, &bal, 0);
-        assert_eq!(state.get_storage(&covered, &written_slot).unwrap(), U256::from(11));
+        assert_eq!(
+            state.get_storage(&account_key(&covered), &word(written_slot)).unwrap(),
+            U256::from(11)
+        );
         assert_eq!(state.get_account(&covered).unwrap().unwrap().balance, U256::from(7));
 
         // before tx 2, the storage write of tx 1 is visible, the balance change of tx 2 is not
         attach_bal_before_tx(&mut state, &bal, 2);
-        assert_eq!(state.get_storage(&covered, &written_slot).unwrap(), U256::from(42));
+        assert_eq!(
+            state.get_storage(&account_key(&covered), &word(written_slot)).unwrap(),
+            U256::from(42)
+        );
         assert_eq!(state.get_account(&covered).unwrap().unwrap().balance, U256::from(7));
 
         // before tx 3, the balance change of tx 2 is visible
@@ -356,7 +378,10 @@ mod tests {
         assert_eq!(state.get_account(&covered).unwrap().unwrap().balance, U256::from(1000));
 
         // reads not covered by the BAL fall back to the underlying database
-        assert_eq!(state.get_storage(&covered, &read_slot).unwrap(), U256::from(99));
+        assert_eq!(
+            state.get_storage(&account_key(&covered), &word(read_slot)).unwrap(),
+            U256::from(99)
+        );
         assert_eq!(state.get_account(&uncovered).unwrap().unwrap().balance, U256::from(3));
     }
 }
