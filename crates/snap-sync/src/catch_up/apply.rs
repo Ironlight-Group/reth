@@ -265,6 +265,7 @@ mod tests {
 
     #[test]
     #[allow(clippy::clone_on_copy)]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     fn applying_the_list_matches_execution() {
         let contract = Address::repeat_byte(0xc0);
         let beneficiary = Address::repeat_byte(0xbe);

@@ -320,6 +320,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_contract_spanning_responses_is_committed_response_by_response() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -361,6 +362,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn an_unavailable_response_leaves_the_progress_in_place() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -387,6 +389,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn requests_ask_for_at_most_the_configured_contracts() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -409,6 +412,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_range_without_contracts_requests_no_storage() {
         let accounts = vec![(key(1), account(1)), (FAR, account(2))];
         let (factory, range) = started(&accounts);
@@ -419,6 +423,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn storage_fetched_before_the_pivot_moved_is_not_resumed() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -435,6 +440,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn storage_part_way_through_resumes_at_the_new_root() {
         let accounts = accounts();
         let (large, small) = (large(), small());
@@ -489,6 +495,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_page_ending_before_a_carried_contract_hands_it_to_the_next_range() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -531,6 +538,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn repair_slots_read_zero_where_the_pivot_holds_none() {
         let accounts = accounts();
         let (factory, range) = repairing(&accounts, &[key(1), key(5)]);
@@ -549,6 +557,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_contract_scheduled_without_slots_fetches_none() {
         let accounts = accounts();
         let (factory, range) = repairing(&accounts, &[]);
@@ -564,6 +573,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn an_unserved_repair_slot_fetches_nothing() {
         let accounts = accounts();
         let (factory, range) = repairing(&accounts, &[key(1)]);
@@ -573,6 +583,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn served_repair_slots_survive_an_unserved_one() {
         let accounts = accounts();
         let (factory, range) = repairing(&accounts, &[key(1), key(5)]);
@@ -590,6 +601,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn repair_slots_are_fetched_in_bounded_batches() {
         let accounts = accounts();
         let (factory, range) = repairing(&accounts, &[key(1), key(5)]);

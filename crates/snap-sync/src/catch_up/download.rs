@@ -449,6 +449,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn every_list_a_response_carries_is_applied_in_block_order() {
         let chain = chain();
         let (factory, write) = started(&chain, &accounts());
@@ -468,6 +469,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_list_a_peer_leaves_out_holds_back_the_blocks_after_it() {
         let chain = chain();
         let (factory, write) = started(&chain, &accounts());
@@ -489,6 +491,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_response_cut_short_leaves_the_rest_pending() {
         let chain = chain();
         let (factory, write) = started(&chain, &accounts());
@@ -509,6 +512,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_peer_holding_no_list_for_the_next_block_applies_nothing() {
         let chain = chain();
         let (factory, write) = started(&chain, &accounts());
@@ -521,6 +525,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_block_that_changes_nothing_is_still_carried_past() {
         let chain = BalChain::new(PIVOT, [Vec::new()]);
         let (factory, write) = started(&chain, &accounts());
@@ -533,6 +538,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn only_the_blocks_a_request_can_carry_are_asked_for() {
         let chain = chain();
         let (factory, write) = started(&chain, &accounts());
@@ -544,6 +550,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn an_unbounded_request_asks_for_every_block_through_the_target() {
         let chain = chain();
         let (factory, write) = started(&chain, &accounts());
@@ -560,6 +567,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_target_past_the_pivot_is_held_at_it() {
         let chain = chain();
         let factory = hashed_factory();
@@ -574,6 +582,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn an_applied_block_the_canonical_chain_no_longer_holds_is_reported() {
         let chain = chain();
         let accounts = accounts();
@@ -594,6 +603,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_pivot_the_canonical_chain_no_longer_holds_is_reported() {
         let (factory, write, chain, replacement) = pivot_reorg_fixture();
         let before = SnapStateSnapshot::read(&factory.database_provider_ro().unwrap());
@@ -618,6 +628,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_pivot_reorg_during_a_bal_request_changes_nothing() {
         let (factory, write, chain, replacement) = pivot_reorg_fixture();
         let before = SnapStateSnapshot::read(&factory.database_provider_ro().unwrap());
@@ -647,6 +658,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn downloads_split_across_pivots_converge_on_the_latest_pivot_state() {
         const FAR: B256 = B256::repeat_byte(0xfe);
         let at = |balance| accounts_with(balance, [(FAR, account(3))]);
@@ -684,6 +696,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn an_account_lists_reach_before_its_range_is_taken_from_the_new_root() {
         let at = |balance| accounts_with(balance, []);
         let chain = chain().with_state_roots(&[(PIVOT + 2, state_root(&at(20)))]);

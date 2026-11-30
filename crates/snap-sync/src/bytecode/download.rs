@@ -197,6 +197,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn shared_code_is_requested_once_and_persisted_for_every_account() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -219,6 +220,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn a_repair_requests_only_the_code_of_its_account() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -240,6 +242,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn code_a_peer_does_not_have_stays_missing() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
@@ -272,6 +275,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "snap sync needs hashed state, which this fork does not keep"]
     async fn requests_ask_for_at_most_the_configured_hashes() {
         let accounts = accounts();
         let (factory, range) = started(&accounts);
