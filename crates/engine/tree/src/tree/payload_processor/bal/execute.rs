@@ -251,7 +251,7 @@ mod tests {
         BlockExecutionOutput, BlockValidationError,
     };
     use reth_evm_ethereum::EthEvmConfig;
-    use reth_primitives_traits::{Block as _, Recovered, SealedBlock};
+    use reth_primitives_traits::{Block as _, Recovered, RecoveredBlock, SealedBlock};
     use reth_testing_utils::generators::{generate_key, rng, sign_tx_with_key_pair};
     use std::{
         convert::Infallible,
@@ -394,7 +394,7 @@ mod tests {
         let transaction_count = txs.len();
         let (receipt_tx, _receipt_rx) = crossbeam_channel::unbounded();
         let evm_env = evm_config.evm_env(block.header()).unwrap();
-        let execution_ctx = evm_config.context_for_block(block).unwrap();
+        let execution_ctx = evm_config.context_for_block(block, &[]).unwrap();
         execute_block(
             runtime,
             &evm_config,
@@ -422,8 +422,9 @@ mod tests {
         block: &SealedBlock<Block>,
         txs: &[Recovered<TransactionSigned>],
     ) -> (BlockExecutionOutput<Receipt>, BlockAccessList) {
+        let block = RecoveredBlock::new_sealed(block.clone(), Vec::new());
         let mut executor =
-            evm_config.executor_for_block(canonical_db, block).expect("build serial executor");
+            evm_config.executor_for_block(canonical_db, &block).expect("build serial executor");
         executor.enable_block_access_list_builder();
         executor.apply_pre_execution_changes().expect("serial pre-exec");
         for (index, tx) in txs.iter().cloned().enumerate() {
@@ -818,7 +819,7 @@ mod tests {
         drop(tx_tx);
         let (receipt_tx, _receipt_rx) = crossbeam_channel::unbounded();
         let evm_env = evm_config.evm_env(block.header()).unwrap();
-        let execution_ctx = evm_config.context_for_block(&block).unwrap();
+        let execution_ctx = evm_config.context_for_block(&block, &[]).unwrap();
 
         let result = execute_block(
             &Runtime::test(),
@@ -1121,13 +1122,14 @@ mod tests {
                 &make_db,
                 received_bal,
                 evm_config.evm_env(block.header()).unwrap(),
-                evm_config.context_for_block(&block).unwrap(),
+                evm_config.context_for_block(&block, &[]).unwrap(),
             );
         });
         let mut outputs = ordered_worker_outputs(&result_rx, 3);
         let output = outputs.next().unwrap().unwrap();
         assert_eq!(output.index, 0);
         assert_eq!(output.signer, tx1.signer());
+        let block = RecoveredBlock::new_sealed(block, Vec::new());
         let mut serial = evm_config.executor_for_block(pre_block_db, &block).unwrap();
         serial.apply_pre_execution_changes().unwrap();
         let expected = serial.execute_transaction_without_commit(tx1).unwrap();
@@ -1184,7 +1186,7 @@ mod tests {
             // Both capped regular limits fit. The full limit of the second transaction
             // must still fit the state budget consumed by the first account creation.
             evm_env.version.tx_gas_limit_cap = 400_000;
-            let ctx = evm_config.context_for_block(&block).unwrap();
+            let ctx = evm_config.context_for_block(&block, &[]).unwrap();
             let evm = evm_config.evm_with_env(pre_block_db.clone(), evm_env.clone());
             let mut serial = evm_config.block_executor_factory().create_executor(evm, ctx.clone());
             serial.apply_pre_execution_changes().unwrap();

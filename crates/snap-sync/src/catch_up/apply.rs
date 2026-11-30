@@ -91,7 +91,7 @@ mod tests {
     use reth_ethereum_primitives::{Block, BlockBody, Transaction, TransactionSigned};
     use reth_evm::{execute::BlockExecutor, ConfigureEvm};
     use reth_evm_ethereum::EthEvmConfig;
-    use reth_primitives_traits::{Block as _, Recovered};
+    use reth_primitives_traits::{Block as _, Recovered, RecoveredBlock};
     use reth_storage_api::DatabaseProviderFactory;
     use reth_trie_common::{HashedStorage, KeccakKeyHasher};
     use std::{collections::BTreeMap, sync::Arc};
@@ -328,6 +328,7 @@ mod tests {
 
         let evm_config =
             EthEvmConfig::new(Arc::new(ChainSpecBuilder::mainnet().amsterdam_activated().build()));
+        let block = RecoveredBlock::try_recover_sealed(block).unwrap();
         let mut executor = evm_config.executor_for_block(&mut db, &block).unwrap();
         executor.enable_block_access_list_builder();
         executor.apply_pre_execution_changes().unwrap();

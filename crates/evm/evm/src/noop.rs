@@ -1,6 +1,7 @@
 //! Helpers for testing.
 
 use crate::{ConfigureEvm, EvmEnvFor};
+use alloy_primitives::Address;
 use reth_primitives_traits::{BlockTy, HeaderTy, SealedBlock, SealedHeader};
 
 /// A no-op EVM config that panics on any call. Used as a typesystem hack to satisfy
@@ -61,11 +62,12 @@ where
     fn context_for_block<'a>(
         &self,
         block: &'a SealedBlock<BlockTy<Self::Primitives>>,
+        senders: &'a [Address],
     ) -> Result<crate::ExecutionCtxFor<'a, Self>, Self::Error>
     where
         Self: 'a,
     {
-        self.inner().context_for_block(block)
+        self.inner().context_for_block(block, senders)
     }
 
     fn context_for_next_block(
@@ -89,8 +91,9 @@ where
     fn context_for_payload<'a>(
         &self,
         payload: &'a T,
+        senders: &'a [Address],
     ) -> Result<crate::ExecutionCtxFor<'a, Self>, Self::Error> {
-        self.inner().context_for_payload(payload)
+        self.inner().context_for_payload(payload, senders)
     }
 
     fn tx_iterator_for_payload(

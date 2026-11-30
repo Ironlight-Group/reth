@@ -804,7 +804,7 @@ fn prepared_block_access_list_keeps_legacy_ef01_code() {
         .unwrap();
 
     let evm_config = EthEvmConfig::new(chain_spec);
-    let mut executor = evm_config.executor_for_block(db, block.sealed_block()).unwrap();
+    let mut executor = evm_config.executor_for_block(db, &block).unwrap();
     executor.enable_block_access_list_builder();
     executor.apply_pre_execution_changes().unwrap();
     for tx in block.transactions_recovered() {
@@ -865,7 +865,7 @@ fn inspect_transaction_without_commit_returns_inspector() {
         .unwrap();
 
     let evm_config = EthEvmConfig::new(chain_spec);
-    let mut executor = evm_config.executor_for_block(&mut db, block.sealed_block()).unwrap();
+    let mut executor = evm_config.executor_for_block(&mut db, &block).unwrap();
 
     let (inspector, output) = executor
         .inspect_transaction_without_commit(

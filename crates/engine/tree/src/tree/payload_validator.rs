@@ -436,27 +436,9 @@ where
         })
     }
 
-    /// Returns a [`ExecutionCtxFor`] for the given payload or block.
+    /// Returns a [`ExecutionCtxFor`] for the given payload or block and its recovered senders, in
+    /// body order.
     pub fn execution_ctx_for<'a, T: PayloadTypes<BuiltPayload: BuiltPayload<Primitives = N>>>(
-        &self,
-        input: &'a BlockOrPayload<T>,
-    ) -> Result<ExecutionCtxFor<'a, Evm>, Evm::Error>
-    where
-        V: PayloadValidator<T, Block = N::Block>,
-        Evm: ConfigureEngineEvm<T::ExecutionData, Primitives = N>,
-    {
-        match input {
-            BlockOrPayload::Payload(payload) => Ok(self.evm_config.context_for_payload(payload)?),
-            BlockOrPayload::Block(block) => Ok(self.evm_config.context_for_block(block)?),
-        }
-    }
-
-    /// Returns a [`ExecutionCtxFor`] for the given payload or block whose senders are already
-    /// recovered.
-    pub fn execution_ctx_with_senders_for<
-        'a,
-        T: PayloadTypes<BuiltPayload: BuiltPayload<Primitives = N>>,
-    >(
         &self,
         input: &'a BlockOrPayload<T>,
         senders: &'a [Address],
@@ -467,10 +449,10 @@ where
     {
         match input {
             BlockOrPayload::Payload(payload) => {
-                Ok(self.evm_config.context_for_payload_with_senders(payload, senders)?)
+                Ok(self.evm_config.context_for_payload(payload, senders)?)
             }
             BlockOrPayload::Block(block) => {
-                Ok(self.evm_config.context_for_block_with_senders(block, senders)?)
+                Ok(self.evm_config.context_for_block(block, senders)?)
             }
         }
     }
@@ -1059,7 +1041,7 @@ where
             .map_err(|err| BlockExecutionError::from(BlockValidationError::other(err)))?;
         let recovered_senders = recovered.iter().map(|tx| *tx.signer()).collect::<Vec<_>>();
         let execution_ctx = self
-            .execution_ctx_with_senders_for(input, &recovered_senders)
+            .execution_ctx_for(input, &recovered_senders)
             .map_err(BlockExecutionError::other)?;
 
         let (output, senders, built_bal) = debug_span!(target: "engine::tree", "execute_block")
@@ -1177,8 +1159,25 @@ where
             Ok(StateProviderDatabase::new(provider))
         };
         let execution_start = Instant::now();
-        let ctx =
-            self.execution_ctx_for(input).map_err(|e| InsertBlockErrorKind::Other(Box::new(e)))?;
+        // The execution context reads every sender, so recover them before execution starts and
+        // replay the recovered transactions to the workers.
+        let mut indexed = handle.clone_transaction_receiver().iter().collect::<Vec<_>>();
+        indexed.sort_unstable_by_key(|(index, _)| *index);
+        let mut recovered = Vec::with_capacity(indexed.len());
+        for (index, tx) in indexed {
+            let tx =
+                tx.map_err(|err| BlockExecutionError::from(BlockValidationError::other(err)))?;
+            recovered.push((index, tx));
+        }
+        let senders = recovered.iter().map(|(_, tx)| *tx.signer()).collect::<Vec<_>>();
+        let (recovered_tx, recovered_rx) = crossbeam_channel::unbounded();
+        for (index, tx) in recovered {
+            let _ = recovered_tx.send((index, Ok::<_, core::convert::Infallible>(tx)));
+        }
+        drop(recovered_tx);
+        let ctx = self
+            .execution_ctx_for(input, &senders)
+            .map_err(|e| InsertBlockErrorKind::Other(Box::new(e)))?;
         let (output, senders, built_bal, received_bal_evm) =
             crate::tree::payload_processor::bal::execute_block(
                 &self.runtime,
@@ -1188,7 +1187,7 @@ where
                 env.evm_env,
                 ctx,
                 env.transaction_count,
-                handle.clone_transaction_receiver(),
+                recovered_rx,
                 receipt_tx,
             )?;
         let execution_duration = execution_start.elapsed();
