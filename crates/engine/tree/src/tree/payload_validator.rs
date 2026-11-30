@@ -159,7 +159,7 @@ use reth_provider::{
     StorageChangeSetReader, StorageSettingsCache,
 };
 use reth_storage_overlay::{OverlayManager, OverlayStateProviderFactory};
-use reth_trie::{updates::TrieUpdates, HashedPostState, KeccakKeyHasher, LazyTrieData};
+use reth_trie::{updates::TrieUpdates, LazyTrieData};
 use reth_trie_common::bundle_state::BundleAccount;
 use std::{
     sync::{
@@ -772,28 +772,25 @@ where
         // needed. This frees up resources while state root computation continues.
         let valid_block_tx = handle.terminate_caching(Some(output.clone()));
 
-        // Spawn hashed post state computation in background so it runs concurrently with
-        // block conversion and receipt root computation. This is a pure CPU-bound task
-        // (keccak256 hashing of all changed addresses and storage slots).
-        let hashed_state_output = output.clone();
-        let mut hashed_state_rx = state_root_job.take_hashed_state_rx();
+        // The engine hashes no post state. A strategy that streams one, as the sparse trie task
+        // does, supplies it; otherwise the block carries an empty one, so persistence writes no
+        // hashed rows. A failed stream leaves it empty too: the job's serial fallback then
+        // returns a recomputed one.
         let parent_span = Span::current();
-        let mut hashed_state: LazyHashedPostState =
-            self.runtime.spawn_blocking_named("hash-post-state", move || {
-                let _span = debug_span!(
-                    target: "engine::tree::payload_validator",
-                    parent: &parent_span,
-                    "hashed_post_state",
-                )
-                .entered();
-                if let Some(Ok(state)) = hashed_state_rx.as_mut().map(|rx| rx.recv()) {
-                    state
-                } else {
-                    Arc::new(HashedPostState::from_bundle_state::<KeccakKeyHasher>(
-                        hashed_state_output.state.state(),
-                    ))
-                }
-            });
+        let mut hashed_state: LazyHashedPostState = match state_root_job.take_hashed_state_rx() {
+            Some(hashed_state_rx) => {
+                self.runtime.spawn_blocking_named("hash-post-state", move || {
+                    let _span = debug_span!(
+                        target: "engine::tree::payload_validator",
+                        parent: &parent_span,
+                        "hashed_post_state",
+                    )
+                    .entered();
+                    hashed_state_rx.recv().unwrap_or_default()
+                })
+            }
+            None => LazyHandle::ready(Arc::default()),
+        };
 
         let block = validated_block.try_into_inner().expect("sole handle")?;
         let block = block.with_senders(senders);

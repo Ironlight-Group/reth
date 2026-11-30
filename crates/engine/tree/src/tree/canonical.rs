@@ -18,7 +18,7 @@ use reth_provider::{
     StateProviderFactory, StateReader, StorageChangeSetReader, StorageSettingsCache,
     TransactionVariant,
 };
-use reth_trie::{HashedPostState, KeccakKeyHasher, SortedTrieData};
+use reth_trie::SortedTrieData;
 use std::sync::Arc;
 use tracing::{debug, instrument, trace, warn};
 
@@ -340,9 +340,8 @@ where
     /// Return an [`ExecutedBlock`] from database or in-memory state by hash.
     ///
     /// Note: This function attempts to fetch the `ExecutedBlock` from either in-memory state
-    /// or the database. If the required historical data (such as trie change sets) has been
-    /// pruned for a given block, this operation will return an error. On archive nodes, it
-    /// can retrieve any block.
+    /// or the database. If the required historical data has been pruned for a given block, this
+    /// operation will return an error. On archive nodes, it can retrieve any block.
     #[instrument(level = "debug", target = "engine::tree", skip(self))]
     fn canonical_block_by_hash(&self, hash: B256) -> ProviderResult<ExecutedBlock<N>> {
         trace!(target: "engine::tree", ?hash, "Fetching executed block by hash");
@@ -360,34 +359,9 @@ where
             .provider
             .get_state(block.header().number())?
             .ok_or_else(|| ProviderError::StateForNumberNotFound(block.header().number()))?;
-        let bundle_state = execution_output.state();
-        // `get_state` can return an in-memory execution outcome that retains destruction statuses.
-        // Hashing it requires the parent provider to expand a pre-existing destroyed account's
-        // storage into zero-valued slots. Genesis has no parent state, and no account existed
-        // before it to be destroyed.
-        let hashed_state = if block.parent_hash().is_zero() {
-            HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle_state.state())
-        } else {
-            self.provider
-                .state_by_block_hash(block.parent_hash())?
-                .hashed_post_state(bundle_state)?
-        };
-
-        debug!(
-            target: "engine::tree",
-            number = ?block.number(),
-            "computing block trie updates",
-        );
-        let db_provider = self.provider.database_provider_ro()?;
-        let trie_updates = self
-            .state
-            .tree_state
-            .overlay_manager
-            .compute_block_trie_updates(&db_provider, block.number())?;
-
-        let sorted_hashed_state = Arc::new(hashed_state.into_sorted());
-        let sorted_trie_updates = Arc::new(trie_updates);
-        let trie_data = SortedTrieData::new(sorted_hashed_state, sorted_trie_updates);
+        // A persisted block carries no hashed state and no trie updates: the engine hashes no
+        // post state, and the block's rows are on disk already.
+        let trie_data = SortedTrieData::default();
 
         let execution_output = Arc::new(BlockExecutionOutput {
             state: execution_output.bundle,
