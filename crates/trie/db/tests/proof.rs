@@ -216,6 +216,7 @@ fn mainnet_genesis_account_proof_nonexistent() {
 }
 
 #[test]
+#[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
 fn holesky_deposit_contract_proof() {
     // Create test database and insert genesis accounts.
     let factory = create_test_provider_factory();

@@ -1604,6 +1604,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn payload_builder_trie_matches_serial_root_and_can_be_reused() {
         reth_tracing::init_test_tracing();
 

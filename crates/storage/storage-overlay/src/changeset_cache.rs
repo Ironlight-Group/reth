@@ -1019,6 +1019,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn persisted_range_retains_transient_nodes_without_executed_blocks() {
         let factory = create_test_provider_factory();
         seed_headers(&factory, 2);

@@ -487,7 +487,11 @@ mod tests {
     use reth_trie::test_utils::{state_root, state_root_prehashed};
     use std::collections::BTreeMap;
 
-    stage_test_suite_ext!(MerkleTestRunner, merkle);
+    stage_test_suite_ext!(
+        MerkleTestRunner,
+        merkle,
+        unwind: #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
+    );
 
     /// Execute from genesis so as to merkelize whole state
     #[tokio::test]
