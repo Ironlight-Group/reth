@@ -201,13 +201,13 @@ mod tests {
     }
 
     #[test]
-    fn test_hashed_storage_from_reverts_hashed_state() {
+    fn test_hashed_storage_from_reverts_v2() {
         let factory = create_test_provider_factory();
 
         factory.set_storage_settings_cache(StorageSettings::v2());
 
         let provider = factory.provider_rw().unwrap();
-        assert!(provider.cached_storage_settings().use_hashed_state());
+        assert!(!provider.cached_storage_settings().use_hashed_state());
         assert!(provider.cached_storage_settings().is_v2());
 
         let address = Address::with_last_byte(42);

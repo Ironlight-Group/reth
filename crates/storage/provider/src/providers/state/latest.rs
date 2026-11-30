@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn test_latest_storage_hashed_state() {
+    fn test_latest_storage_v2_reads_plain_state() {
         let factory = create_test_provider_factory();
         factory.set_storage_settings_cache(StorageSettings::v2());
 
@@ -401,7 +401,7 @@ mod tests {
         let db = factory.provider().unwrap();
         let provider_ref = LatestStateProviderRef::new(&db);
 
-        assert_eq!(provider_ref.storage(address, slot).unwrap(), Some(U256::from(42)));
+        assert_eq!(provider_ref.storage(address, slot).unwrap(), None);
 
         let other_address = Address::with_last_byte(0x99);
         let other_slot = B256::with_last_byte(0x99);
@@ -419,7 +419,7 @@ mod tests {
 
         let db = factory.provider().unwrap();
         let provider_ref = LatestStateProviderRef::new(&db);
-        assert_eq!(provider_ref.storage(plain_address, plain_slot).unwrap(), None);
+        assert_eq!(provider_ref.storage(plain_address, plain_slot).unwrap(), Some(U256::from(99)));
     }
 
     #[test]

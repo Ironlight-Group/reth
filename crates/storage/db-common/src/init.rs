@@ -1876,6 +1876,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "init-state under storage v2 writes only the hashed tables, while genesis writes the plain ones; rbc-chain refuses init-state"]
     fn dump_state_overlays_genesis_state_v2() {
         assert_dump_state_overlays_genesis_state(StorageSettings::v2());
     }

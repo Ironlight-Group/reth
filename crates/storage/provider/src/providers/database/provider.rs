@@ -5679,7 +5679,10 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert!(plain_storage_entries.is_empty());
+        assert_eq!(
+            plain_storage_entries,
+            vec![(address, StorageEntry { key: slot_key, value: U256::from(10) })]
+        );
 
         let hashed_entry = provider_rw
             .tx
@@ -5873,8 +5876,8 @@ mod tests {
         let plain_storage = provider.tx_ref().entries::<tables::PlainStorageState>().unwrap();
 
         if mode == StorageMode::V2 {
-            assert_eq!(plain_accounts, 0, "v2: PlainAccountState should be empty");
-            assert_eq!(plain_storage, 0, "v2: PlainStorageState should be empty");
+            assert!(plain_accounts > 0, "v2: PlainAccountState should not be empty");
+            assert!(plain_storage > 0, "v2: PlainStorageState should not be empty");
 
             let mdbx_account_cs = provider.tx_ref().entries::<tables::AccountChangeSets>().unwrap();
             assert_eq!(mdbx_account_cs, 0, "v2: AccountChangeSets in MDBX should be empty");
@@ -5984,14 +5987,12 @@ mod tests {
     fn test_write_and_remove_state_roundtrip_v2() {
         let factory = create_test_provider_factory();
         let storage_settings = StorageSettings::v2();
-        assert!(storage_settings.use_hashed_state());
+        assert!(!storage_settings.use_hashed_state());
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::with_last_byte(1);
-        let hashed_address = keccak256(address);
         let slot = U256::from(5);
         let slot_key = B256::from(slot);
-        let hashed_slot = keccak256(slot_key);
 
         {
             let sf = factory.static_file_provider();
@@ -6029,9 +6030,9 @@ mod tests {
                 .unwrap();
             provider_rw
                 .tx
-                .cursor_write::<tables::HashedAccounts>()
+                .cursor_write::<tables::PlainAccountState>()
                 .unwrap()
-                .upsert(hashed_address, &Account::default())
+                .upsert(address, &Account::default())
                 .unwrap();
             provider_rw.commit().unwrap();
         }
@@ -6048,7 +6049,7 @@ mod tests {
             .revert_storage(1, address, vec![(slot, U256::ZERO)])
             .build();
 
-        let execution_outcome = ExecutionOutcome::new(bundle.clone(), vec![vec![]], 1, Vec::new());
+        let execution_outcome = ExecutionOutcome::new(bundle, vec![vec![]], 1, Vec::new());
 
         provider_rw
             .write_state(
@@ -6062,35 +6063,31 @@ mod tests {
             )
             .unwrap();
 
-        let hashed_state =
-            HashedPostState::from_bundle_state::<KeccakKeyHasher>(bundle.state()).into_sorted();
-        provider_rw.write_hashed_state(&hashed_state).unwrap();
-
-        let hashed_account = provider_rw
+        let plain_account = provider_rw
             .tx
-            .cursor_read::<tables::HashedAccounts>()
+            .cursor_read::<tables::PlainAccountState>()
             .unwrap()
-            .seek_exact(hashed_address)
+            .seek_exact(address)
             .unwrap()
             .unwrap()
             .1;
-        assert_eq!(hashed_account.nonce, 1);
+        assert_eq!(plain_account.nonce, 1);
 
-        let hashed_entry = provider_rw
+        let plain_entry = provider_rw
             .tx
-            .cursor_dup_read::<tables::HashedStorages>()
+            .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(hashed_address, hashed_slot)
+            .seek_by_key_subkey(address, slot_key)
             .unwrap()
             .unwrap();
-        assert_eq!(hashed_entry.key, hashed_slot);
-        assert_eq!(hashed_entry.value, U256::from(10));
+        assert_eq!(plain_entry.key, slot_key);
+        assert_eq!(plain_entry.value, U256::from(10));
 
-        let plain_accounts = provider_rw.tx.entries::<tables::PlainAccountState>().unwrap();
-        assert_eq!(plain_accounts, 0, "v2: PlainAccountState should be empty");
+        let hashed_accounts = provider_rw.tx.entries::<tables::HashedAccounts>().unwrap();
+        assert_eq!(hashed_accounts, 0, "v2: HashedAccounts should be empty");
 
-        let plain_storage = provider_rw.tx.entries::<tables::PlainStorageState>().unwrap();
-        assert_eq!(plain_storage, 0, "v2: PlainStorageState should be empty");
+        let hashed_storage = provider_rw.tx.entries::<tables::HashedStorages>().unwrap();
+        assert_eq!(hashed_storage, 0, "v2: HashedStorages should be empty");
 
         provider_rw.static_file_provider().commit().unwrap();
 
@@ -6103,9 +6100,9 @@ mod tests {
 
         let restored_account = provider_rw
             .tx
-            .cursor_read::<tables::HashedAccounts>()
+            .cursor_read::<tables::PlainAccountState>()
             .unwrap()
-            .seek_exact(hashed_address)
+            .seek_exact(address)
             .unwrap();
         assert!(
             restored_account.is_none(),
@@ -6114,12 +6111,12 @@ mod tests {
 
         let storage_gone = provider_rw
             .tx
-            .cursor_dup_read::<tables::HashedStorages>()
+            .cursor_dup_read::<tables::PlainStorageState>()
             .unwrap()
-            .seek_by_key_subkey(hashed_address, hashed_slot)
+            .seek_by_key_subkey(address, slot_key)
             .unwrap();
         assert!(
-            storage_gone.is_none() || storage_gone.unwrap().key != hashed_slot,
+            storage_gone.is_none() || storage_gone.unwrap().key != slot_key,
             "v2: storage should be reverted (removed or different key)"
         );
 

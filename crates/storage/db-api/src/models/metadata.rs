@@ -82,9 +82,12 @@ impl StorageSettings {
     }
 
     /// Whether to use hashed state tables (`HashedAccounts`/`HashedStorages`) as the canonical
-    /// state representation instead of plain state tables. Implied by v2 storage layout.
+    /// state representation instead of plain state tables.
+    ///
+    /// Always `false` on this fork: plain tables are canonical under every layout, and v2 keeps
+    /// only its static-file changesets and `RocksDB` history.
     pub const fn use_hashed_state(&self) -> bool {
-        self.storage_v2
+        false
     }
 
     /// Returns `true` if any tables are configured to be stored in `RocksDB`.

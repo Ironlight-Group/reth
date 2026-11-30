@@ -1363,10 +1363,14 @@ mod tests {
         let factory = create_test_provider_factory();
         factory.set_storage_settings_cache(StorageSettings::v2());
 
-        // Without snap state, either sync may run.
+        // Without snap state, the pipeline may run. Snap writes hashed state, which no layout
+        // keeps.
         let provider = factory.database_provider_ro().unwrap();
         assert!(provider.ensure_sync_mode(false).is_ok());
-        assert!(provider.ensure_sync_mode(true).is_ok());
+        assert!(matches!(
+            provider.ensure_sync_mode(true).err(),
+            Some(ProviderError::SnapStorageLayoutUnsupported)
+        ));
         drop(provider);
 
         let unfinished = SnapAttempt::start(
@@ -1390,7 +1394,10 @@ mod tests {
                 provider.ensure_sync_mode(false).err(),
                 Some(ProviderError::SnapStateRequiresSnapSync { attempt: 0 })
             ));
-            assert!(provider.ensure_sync_mode(true).is_ok());
+            assert!(matches!(
+                provider.ensure_sync_mode(true).err(),
+                Some(ProviderError::SnapStorageLayoutUnsupported)
+            ));
         }
 
         // A verified attempt leaves the pipeline free to continue above the pivot.
@@ -1439,14 +1446,15 @@ mod tests {
     #[test]
     fn a_database_without_an_execution_checkpoint_needs_the_snap_layout() {
         // Startup checks run after genesis, so a missing checkpoint counts as nothing executed.
+        // Snap writes hashed state, which no layout keeps.
         let factory = create_test_provider_factory();
-        assert!(matches!(
-            factory.database_provider_ro().unwrap().ensure_sync_mode(true).err(),
-            Some(ProviderError::SnapStorageLayoutUnsupported)
-        ));
-
-        factory.set_storage_settings_cache(StorageSettings::v2());
-        assert!(factory.database_provider_ro().unwrap().ensure_sync_mode(true).is_ok());
+        for settings in [StorageSettings::v1(), StorageSettings::v2()] {
+            factory.set_storage_settings_cache(settings);
+            assert!(matches!(
+                factory.database_provider_ro().unwrap().ensure_sync_mode(true).err(),
+                Some(ProviderError::SnapStorageLayoutUnsupported)
+            ));
+        }
     }
 
     #[test]
