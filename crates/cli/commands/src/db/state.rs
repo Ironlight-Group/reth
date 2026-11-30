@@ -404,10 +404,15 @@ pub enum OutputFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::address;
+    use alloy_primitives::{address, Address};
     use reth_db_api::transaction::DbTxMut;
     use reth_primitives_traits::{account_key, StorageEntry};
-    use reth_provider::test_utils::create_test_provider_factory;
+    use reth_provider::{
+        test_utils::{blocks::BlockchainTestData, create_test_provider_factory},
+        BlockWriter, ExecutionOutcome, OriginalValuesKnown, StageCheckpointWriter,
+        StateWriteConfig, StateWriter,
+    };
+    use reth_stages_types::{StageCheckpoint, StageId};
 
     const ADDRESS: &str = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
 
@@ -466,5 +471,59 @@ mod tests {
         let limited = Command::try_parse_from(["state", ADDRESS, "--limit", "2"]).unwrap();
         let (_, words) = current_state(&tool, limited.account.account(), limited.limit).unwrap();
         assert_eq!(words, expected[..2]);
+    }
+
+    #[test]
+    fn historical_words_by_address_and_id() {
+        // Block 3 creates accounts 1..=20 with words 1..=100 set to the word index. Block 4
+        // doubles the words of even accounts and clears those of odd ones. Block 5 of the test data
+        // recreates odd accounts without storage reverts, so the chain stops at block 4.
+        let data = BlockchainTestData::default();
+        let tool = DbTool::new(create_test_provider_factory()).unwrap();
+        let provider_rw = tool.provider_factory.provider_rw().unwrap();
+        provider_rw.insert_block(&data.genesis.clone().try_recover().unwrap()).unwrap();
+        provider_rw
+            .write_state(
+                &ExecutionOutcome { first_block: 0, receipts: vec![vec![]], ..Default::default() },
+                OriginalValuesKnown::No,
+                StateWriteConfig::default(),
+            )
+            .unwrap();
+        for (block, outcome) in data.blocks.iter().take(4) {
+            provider_rw
+                .append_blocks_with_state(vec![block.clone()], outcome, Default::default())
+                .unwrap();
+        }
+        provider_rw.save_stage_checkpoint(StageId::Finish, StageCheckpoint::new(4)).unwrap();
+        provider_rw.commit().unwrap();
+
+        let state = |args: &[&str]| {
+            let cmd = Command::try_parse_from(
+                ["state"].iter().chain(args).chain(&["--limit", "3"]).copied(),
+            )
+            .unwrap();
+            historical_state(&tool, cmd.account.account(), cmd.block.unwrap(), cmd.limit).unwrap()
+        };
+        let words = |scale: u64| -> Vec<(WordIndex, U256)> {
+            (1..=3).map(|w: WordIndex| (w, U256::from(w as u64 * scale))).collect()
+        };
+        let even = Address::with_last_byte(2).to_string();
+        let odd = Address::with_last_byte(1).to_string();
+
+        let (info, by_address) = state(&[&even, "--block", "3"]);
+        assert_eq!(info, Some(Account { nonce: 1, balance: U256::from(2), ..Default::default() }));
+        assert_eq!(by_address, words(1));
+        assert_eq!(current_state(&tool, AccountRef::Id(2), 3).unwrap().1, words(2));
+        let (info, by_id) = state(&["--id", "2", "--block", "3"]);
+        assert_eq!(info, None, "an id alone does not name the account's address");
+        assert_eq!(by_id, by_address);
+
+        let (info, by_address) = state(&[&even, "--block", "4"]);
+        assert_eq!(info, Some(Account { nonce: 1, balance: U256::from(4), ..Default::default() }));
+        assert_eq!(by_address, words(2));
+        assert_eq!(state(&["--id", "2", "--block", "4"]).1, words(2));
+
+        assert_eq!(state(&[&odd, "--block", "3"]).1, words(1));
+        assert_eq!(state(&["--id", "1", "--block", "4"]).1, vec![], "cleared words are skipped");
     }
 }
