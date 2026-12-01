@@ -16,7 +16,7 @@ use reth_evm::{ConfigureEvm, EvmEnvFor};
 use reth_primitives_traits::{BlockTy, RecoveredBlock, SealedHeaderFor};
 use reth_rpc_convert::{RpcConvert, RpcTxReq};
 use reth_rpc_eth_types::{
-    error::{FromEvmError, IntoEthApiError},
+    error::{unsupported::storage_by_address_unsupported, FromEvmError, IntoEthApiError},
     EthApiError, PendingBlockEnv, RpcInvalidTransactionError, SignError,
 };
 use reth_rpc_server_types::constants::DEFAULT_MAX_PROOF_SLOTS;
@@ -26,10 +26,6 @@ use reth_storage_api::{
 use reth_transaction_pool::TransactionPool;
 use reth_trie_common::{MultiProofTargetsV2, ProofV2Target};
 use std::{collections::HashMap, future, sync::Arc};
-
-/// Why the `eth_` storage methods refuse requests.
-const STORAGE_BY_ADDRESS_UNSUPPORTED: &str =
-    "storage is keyed by account id, so the eth_ storage methods are not served";
 
 /// Helper methods for `eth_` methods relating to state (accounts).
 pub trait EthState: LoadState + SpawnBlocking {
@@ -100,9 +96,7 @@ pub trait EthState: LoadState + SpawnBlocking {
         _index: JsonStorageKey,
         _block_id: Option<BlockId>,
     ) -> impl Future<Output = Result<B256, Self::Error>> + Send {
-        future::ready(Err(Self::Error::from_eth_err(EthApiError::Unsupported(
-            STORAGE_BY_ADDRESS_UNSUPPORTED,
-        ))))
+        future::ready(Err(Self::Error::from_eth_err(storage_by_address_unsupported())))
     }
 
     /// Refuses the request, as [`Self::storage_at`] does.
@@ -111,9 +105,7 @@ pub trait EthState: LoadState + SpawnBlocking {
         _requests: HashMap<Address, Vec<JsonStorageKey>>,
         _block_id: Option<BlockId>,
     ) -> impl Future<Output = Result<HashMap<Address, Vec<B256>>, Self::Error>> + Send {
-        future::ready(Err(Self::Error::from_eth_err(EthApiError::Unsupported(
-            STORAGE_BY_ADDRESS_UNSUPPORTED,
-        ))))
+        future::ready(Err(Self::Error::from_eth_err(storage_by_address_unsupported())))
     }
 
     /// Returns values stored of given account, with Merkle-proof, at given blocknumber.

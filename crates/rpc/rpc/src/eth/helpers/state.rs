@@ -83,7 +83,7 @@ mod tests {
         test_utils::{testing_pool, MockTransaction, TestPool},
         TransactionOrigin, TransactionPool,
     };
-    use std::{future::Future, sync::Arc, time::Duration};
+    use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
     use tokio::sync::{Mutex, Semaphore};
 
     fn noop_eth_api() -> EthApi<
@@ -127,6 +127,22 @@ mod tests {
         let err =
             mock_eth_api(accounts).storage_at(address, U256::ZERO.into(), None).await.unwrap_err();
         assert!(matches!(err, EthApiError::Unsupported(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn test_storage_values() {
+        let address = Address::random();
+        let requests = HashMap::from_iter([(address, vec![JsonStorageKey::from(U256::ZERO)])]);
+        let err = noop_eth_api().storage_values(requests, None).await.unwrap_err();
+        assert!(
+            matches!(
+                err,
+                EthApiError::Unsupported(
+                    "storage is keyed by account id, so the eth_ storage methods are not served"
+                )
+            ),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]

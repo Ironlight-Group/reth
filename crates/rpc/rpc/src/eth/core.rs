@@ -1639,19 +1639,57 @@ mod tests {
             AccountOverride { balance: Some(U256::from(1)), ..Default::default() },
         )]);
         let block = BlockOverrides { number: Some(U256::from(7)), ..Default::default() };
+        let refused = |err: EthApiError| {
+            assert!(
+                matches!(
+                    err,
+                    EthApiError::Unsupported("state and block overrides are not supported")
+                ),
+                "{err}"
+            );
+        };
 
-        for overrides in
-            [EvmOverrides::state(Some(state)), EvmOverrides::block(Some(Box::new(block)))]
-        {
-            let err = EthCall::call(&api, request.clone(), Some(BlockId::latest()), overrides)
+        for overrides in [
+            EvmOverrides::state(Some(state.clone())),
+            EvmOverrides::block(Some(Box::new(block.clone()))),
+        ] {
+            refused(
+                EthCall::call(&api, request.clone(), Some(BlockId::latest()), overrides.clone())
+                    .await
+                    .unwrap_err(),
+            );
+            refused(
+                EthCall::estimate_gas_at(&api, request.clone(), BlockId::latest(), overrides)
+                    .await
+                    .unwrap_err(),
+            );
+        }
+        refused(
+            EthCall::create_access_list_at(&api, request.clone(), None, Some(state.clone()))
                 .await
-                .unwrap_err();
-            assert!(matches!(err, EthApiError::Unsupported(_)), "{err}");
+                .unwrap_err(),
+        );
+        for (block_overrides, state_overrides) in [(None, Some(state)), (Some(block), None)] {
+            let payload = SimulatePayload {
+                block_state_calls: vec![SimBlock {
+                    block_overrides,
+                    state_overrides,
+                    calls: vec![request.clone()],
+                }],
+                ..Default::default()
+            };
+            refused(EthCall::simulate_v1(&api, payload, None).await.unwrap_err());
         }
 
-        EthCall::call(&api, request, Some(BlockId::latest()), EvmOverrides::default())
-            .await
-            .unwrap();
+        for overrides in [
+            EvmOverrides::default(),
+            EvmOverrides::new(
+                Some(StateOverride::default()),
+                Some(Box::new(BlockOverrides::default())),
+            ),
+        ] {
+            EthCall::call(&api, request.clone(), Some(BlockId::latest()), overrides).await.unwrap();
+        }
     }
 
     #[tokio::test]

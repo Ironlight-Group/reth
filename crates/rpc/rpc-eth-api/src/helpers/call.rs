@@ -23,15 +23,18 @@ use reth_errors::{ProviderError, RethError};
 use reth_evm::{
     database::StateProviderDatabase,
     execute::{BlockBuilder, BlockExecutor, BlockExecutorFactory, BlockTransactionResult},
-    BlockExecutorFor, ConfigureEvm, Database, Evm, EvmEnv, EvmEnvFor, EvmTypesFor,
+    BlockExecutorFor, BundleState, ConfigureEvm, Database, Evm, EvmEnv, EvmEnvFor, EvmTypesFor,
     TransactionEnvMut, TxEnvFor, TxResultWithStateFor,
 };
 use reth_execution_types::BundleSource;
 use reth_primitives_traits::{BlockBody, BlockTy, Recovered, RecoveredBlock};
 use reth_rpc_convert::{RpcConvert, RpcTxReq};
 use reth_rpc_eth_types::{
-    cache::db::{attach_bal_before_tx, refuse_block_overrides, refuse_state_overrides},
-    error::{AsEthApiError, FromEthApiError},
+    cache::db::{
+        apply_block_overrides, apply_state_overrides, apply_state_overrides_with_state,
+        attach_bal_before_tx,
+    },
+    error::{unsupported::refuse_simulate_overrides, AsEthApiError, FromEthApiError},
     simulate::{self, EthSimulateError, SimulatedState},
     utils::CallManyBudget,
     EthApiError, RpcInvalidTransactionError, StateCacheDb,
@@ -111,18 +114,7 @@ pub trait EthCall: EstimateCall + LoadBlock + FullEthApiTypes {
 
                 let chain_id = this.provider().chain_spec().chain_id();
 
-                // Refuse the caller's overrides before sanitizing, which sets `number` and `time`
-                // on every block.
-                for block in &block_state_calls {
-                    if let Some(block_overrides) = &block.block_overrides {
-                        refuse_block_overrides(block_overrides)
-                            .map_err(Self::Error::from_eth_err)?;
-                    }
-                    if let Some(state_overrides) = &block.state_overrides {
-                        refuse_state_overrides(state_overrides)
-                            .map_err(Self::Error::from_eth_err)?;
-                    }
-                }
+                refuse_simulate_overrides(&block_state_calls).map_err(Self::Error::from_eth_err)?;
 
                 // Validate block ordering and fill gaps with empty blocks so every entry has an
                 // explicit `number` and `time` override and the chain is contiguous (see the
@@ -142,7 +134,7 @@ pub trait EthCall: EstimateCall + LoadBlock + FullEthApiTypes {
                 let mut remaining_call_gas_limit = (call_gas_limit > 0).then_some(call_gas_limit);
 
                 for block in block_state_calls {
-                    let SimBlock { block_overrides, calls, .. } = block;
+                    let SimBlock { block_overrides, state_overrides, calls } = block;
 
                     let attributes = this
                         .pending_env_builder()
@@ -183,6 +175,21 @@ pub trait EthCall: EstimateCall + LoadBlock + FullEthApiTypes {
                         evm_env.block_env_mut().difficulty = parent.difficulty();
                     }
 
+                    if let Some(ref state_overrides) = state_overrides {
+                        let mut changes = simulation_state.as_ref().map(|_| BundleState::default());
+                        apply_state_overrides_with_state(
+                            state_overrides.clone(),
+                            &mut db,
+                            changes.as_mut(),
+                        )
+                        .map_err(Self::Error::from_eth_err)?;
+                        if let Some(simulation_state) = simulation_state.as_mut() &&
+                            let Some(changes) = changes
+                        {
+                            simulation_state.extend(&changes);
+                        }
+                    }
+
                     let chain_id = evm_env.chain_id();
                     let build_bal = this.provider().chain_spec().is_amsterdam_active_at_timestamp(
                         evm_env.block_env().timestamp.to::<u64>(),
@@ -213,6 +220,11 @@ pub trait EthCall: EstimateCall + LoadBlock + FullEthApiTypes {
                         this.evm_config().create_block_builder(evm, evm_env, &parent, ctx);
                     if build_bal {
                         builder.executor_mut().enable_block_access_list_builder();
+                    }
+
+                    if let Some(ref state_overrides) = state_overrides {
+                        simulate::apply_precompile_overrides(state_overrides, builder.evm_mut())
+                            .map_err(|e| Self::Error::from_eth_err(EthApiError::other(e)))?;
                     }
 
                     let (result, results) = simulate::execute_transactions(
@@ -935,11 +947,12 @@ pub trait Call:
         // set nonce to None so that the correct nonce is chosen by the EVM
         request.as_mut().take_nonce();
 
-        if let Some(block_overrides) = &overrides.block {
-            refuse_block_overrides(block_overrides)?;
+        if let Some(block_overrides) = overrides.block {
+            apply_block_overrides(*block_overrides, db, &mut evm_env)?;
         }
-        if let Some(state_overrides) = &overrides.state {
-            refuse_state_overrides(state_overrides)?;
+        if let Some(state_overrides) = overrides.state {
+            apply_state_overrides(state_overrides, db)
+                .map_err(EthApiError::from_state_overrides_err)?;
         }
 
         let gas_price = request_gas_price(request.as_ref(), evm_env.block_base_fee());

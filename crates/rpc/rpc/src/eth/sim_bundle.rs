@@ -18,7 +18,7 @@ use reth_rpc_eth_api::{
     FromEthApiError, FromEvmError,
 };
 use reth_rpc_eth_types::{
-    cache::db::refuse_block_overrides, EthApiError, RpcInvalidTransactionError,
+    cache::db::apply_block_overrides, EthApiError, RpcInvalidTransactionError,
 };
 use reth_storage_api::ProviderTx;
 use reth_tasks::{cancel::is_cancelled, pool::BlockingTaskGuard};
@@ -304,7 +304,7 @@ where
         // environment of the next block, see
         // <https://github.com/flashbots/builder/blob/main/internal/ethapi/sbundle_api.go>
         let parent_header = parent.clone_sealed_header();
-        let evm_env = {
+        let mut evm_env = {
             let attributes = self
                 .eth_api()
                 .pending_env_builder()
@@ -329,7 +329,8 @@ where
             .eth_api
             .spawn_with_state_at_block(parent_block_id, move |_, mut db| {
                 let _permit = permit;
-                refuse_block_overrides(&block_overrides)?;
+                // apply overrides before reading the block values they may change
+                apply_block_overrides(block_overrides, &mut db, &mut evm_env)?;
 
                 let state_block = parent.number();
                 let simulated_block_number = evm_env.block_env().number.saturating_to::<u64>();
@@ -695,6 +696,13 @@ mod tests {
         let err =
             api.sim_bundle(bundle(number + 1), SimBundleOverrides::default()).await.unwrap_err();
         assert!(err.message().contains("invalid inclusion"), "{err}");
+
+        let overrides = SimBundleOverrides {
+            block_overrides: BlockOverrides { time: Some(200), ..Default::default() },
+            ..Default::default()
+        };
+        let err = api.sim_bundle(bundle(number), overrides).await.unwrap_err();
+        assert_eq!(err.message(), "state and block overrides are not supported");
     }
 
     fn create_test_bundle(tx_bytes: Vec<Bytes>) -> MevSendBundle {

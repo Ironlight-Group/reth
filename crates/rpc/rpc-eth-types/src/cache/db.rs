@@ -1,40 +1,218 @@
-//! EVM database types used by the RPC state cache, and the refusal of state and block overrides.
+//! EVM database types and state/block override helpers used by the RPC state cache.
 
-use crate::EthApiError;
+use crate::{
+    error::{
+        unsupported::{refuse_block_overrides, refuse_state_overrides},
+        StateOverrideError,
+    },
+    EthApiError,
+};
 use alloy_eip7928::{bal::DecodedBal, BlockAccessIndex};
+use alloy_primitives::{map::DefaultHashBuilder, Bytes, U256};
 use alloy_rpc_types_eth::{state::StateOverride, BlockOverrides};
 use evm2::{
     account_key,
-    evm::{Bal as EvmBal, CacheDB, Db, DynDatabase},
-    word_index,
+    bytecode::{Bytecode, BytecodeDecodeError},
+    constants::MAX_CODE_SIZE_AMSTERDAM,
+    evm::{
+        AccountChangeRef, Bal as EvmBal, CacheDB, Db, DynDatabase, StateChangeSink, StorageChange,
+    },
+    word_index, StorageKey,
 };
-use reth_evm::database::StateProviderDatabase;
+use fixed_cache::Cache;
+use reth_evm::{database::StateProviderDatabase, BundleState, EvmEnv};
+use reth_execution_types::{BlockState, TransactionChanges};
 use reth_storage_api::{EvmStateProviderAdapter, StateProviderBox};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// Helper alias type for cached state access.
 pub type StateCacheDb =
     CacheDB<Db<StateProviderDatabase<EvmStateProviderAdapter<StateProviderBox>>>>;
 
-/// Why RPC calls refuse overrides (rbc-rpc, user 2026-11-30).
-const OVERRIDES_UNSUPPORTED: &str = "state and block overrides are not supported";
+/// Number of code overrides kept in [`OVERRIDE_BYTECODES`].
+const OVERRIDE_BYTECODES_CAPACITY: usize = 256;
 
-/// Refuses RPC block overrides that set any field.
-pub fn refuse_block_overrides(overrides: &BlockOverrides) -> Result<(), EthApiError> {
-    if *overrides == BlockOverrides::default() {
-        Ok(())
-    } else {
-        Err(EthApiError::Unsupported(OVERRIDES_UNSUPPORTED))
+/// Bytecode of recently applied code overrides, keyed by the override code.
+///
+/// Callers often override the same contract code on every request. Reusing its [`Bytecode`] keeps
+/// the code hash and jump table, which are otherwise recomputed for every request. Each code maps
+/// to one slot: a different code hashing to the same slot replaces it, and a lookup that races
+/// another access to its slot misses. Only code up to [`MAX_CODE_SIZE_AMSTERDAM`] is cached, which
+/// bounds the cache to about 18 MiB.
+static OVERRIDE_BYTECODES: LazyLock<Cache<Bytes, Bytecode, DefaultHashBuilder>> =
+    LazyLock::new(|| Cache::new(OVERRIDE_BYTECODES_CAPACITY, DefaultHashBuilder::default()));
+
+/// Applies RPC block overrides to an evm2 environment and state cache.
+///
+/// Refuses any override that sets a field, see [`refuse_block_overrides`].
+pub fn apply_block_overrides<DB>(
+    overrides: BlockOverrides,
+    db: &mut CacheDB<DB>,
+    evm_env: &mut impl EvmEnv,
+) -> Result<(), EthApiError> {
+    refuse_block_overrides(&overrides)?;
+    let BlockOverrides {
+        number,
+        difficulty,
+        time,
+        gas_limit,
+        coinbase,
+        random,
+        base_fee,
+        blob_base_fee,
+        block_hash,
+        ..
+    } = overrides;
+
+    if let Some(block_hashes) = block_hash {
+        for (number, hash) in block_hashes {
+            db.insert_block_hash(&U256::from(number), &hash);
+        }
     }
+
+    let block = evm_env.block_env_mut();
+    if let Some(number) = number {
+        block.number = number;
+    }
+    if let Some(difficulty) = difficulty {
+        block.difficulty = difficulty;
+    }
+    if let Some(time) = time {
+        block.timestamp = U256::from(time);
+    }
+    if let Some(gas_limit) = gas_limit {
+        block.gas_limit = U256::from(gas_limit);
+    }
+    if let Some(coinbase) = coinbase {
+        block.beneficiary = coinbase;
+    }
+    if let Some(random) = random {
+        block.prevrandao = U256::from_be_slice(random.as_slice());
+    }
+    if let Some(base_fee) = base_fee {
+        block.basefee = U256::from(base_fee.saturating_to::<u64>());
+    }
+    if let Some(blob_base_fee) = blob_base_fee {
+        block.blob_basefee = U256::from(blob_base_fee.saturating_to::<u128>());
+    }
+    Ok(())
 }
 
-/// Refuses RPC state overrides that name any account.
-pub fn refuse_state_overrides(overrides: &StateOverride) -> Result<(), EthApiError> {
-    if overrides.is_empty() {
-        Ok(())
-    } else {
-        Err(EthApiError::Unsupported(OVERRIDES_UNSUPPORTED))
+/// Applies RPC state overrides to an evm2 state cache.
+pub fn apply_state_overrides<DB: DynDatabase>(
+    overrides: StateOverride,
+    db: &mut CacheDB<DB>,
+) -> Result<(), StateOverrideError<evm2::DatabaseError>> {
+    apply_state_overrides_with_state(overrides, db, None)
+}
+
+/// Applies overrides and optionally records them for simulated state-root computation.
+///
+/// Refuses any override that names an account, see [`refuse_state_overrides`].
+pub fn apply_state_overrides_with_state<DB: DynDatabase>(
+    overrides: StateOverride,
+    db: &mut CacheDB<DB>,
+    state: Option<&mut BundleState>,
+) -> Result<(), StateOverrideError<evm2::DatabaseError>> {
+    refuse_state_overrides(&overrides)?;
+    let mut changes = state.is_some().then(TransactionChanges::default);
+    for (address, account_override) in overrides {
+        let original = db.get_account(&address).map_err(StateOverrideError::Database)?;
+        let mut account = original.clone().unwrap_or_default();
+
+        if let Some(nonce) = account_override.nonce {
+            account.nonce = nonce;
+        }
+        if let Some(code) = account_override.code {
+            account.set_code(override_bytecode(code)?);
+        }
+        if let Some(balance) = account_override.balance {
+            account.balance = balance;
+        }
+
+        let replaces_storage = account_override.state.is_some();
+        let storage = match (account_override.state, account_override.state_diff) {
+            (Some(_), Some(_)) => return Err(StateOverrideError::BothStateAndStateDiff(address)),
+            // Storage carries no status, so a full replacement sets the words it lists and keeps
+            // the others, like a diff.
+            (Some(state), None) | (None, Some(state)) => Some(state),
+            (None, None) => None,
+        };
+
+        // Account existence affects authorization refunds and new-account gas charges. The
+        // override touches the account, so under EIP-161 an empty result is removed regardless of
+        // whether the account existed before, unless storage materializes it. A full storage
+        // replacement always materializes the account, even with no slots.
+        if !account.is_empty() ||
+            replaces_storage ||
+            storage.as_ref().is_some_and(|state| !state.is_empty())
+        {
+            if let Some(changes) = changes.as_mut() {
+                let Ok(()) = changes.account(AccountChangeRef {
+                    address,
+                    original: original.as_ref(),
+                    current: Some(&account),
+                    created: original.is_none(),
+                    selfdestructed: false,
+                });
+            }
+            db.insert_account_info(&address, account);
+        } else if original.is_some() {
+            if let Some(changes) = changes.as_mut() {
+                let Ok(()) = changes.account(AccountChangeRef {
+                    address,
+                    original: original.as_ref(),
+                    current: None,
+                    created: false,
+                    selfdestructed: true,
+                });
+            }
+            db.cache.accounts.insert(address, None);
+        }
+        if let Some(storage) = storage {
+            for (key, value) in storage {
+                let key = StorageKey::from_slot(&address, &U256::from_be_bytes(key.0)).map_err(
+                    |err| StateOverrideError::Database(evm2::DatabaseError::new(err, false)),
+                )?;
+                let (account, word) = (key.account(), key.word());
+                let current = U256::from_be_bytes(value.0);
+                if let Some(changes) = changes.as_mut() {
+                    let original =
+                        db.get_storage(&account, &word).map_err(StateOverrideError::Database)?;
+                    let Ok(()) =
+                        changes.storage(StorageChange { account, word, original, current });
+                }
+                db.insert_account_word(&address, word, &current);
+            }
+        }
     }
+
+    if let Some(state) = state &&
+        let Some(changes) = changes
+    {
+        let mut block = BlockState::new();
+        block.commit(&changes);
+        state.extend(block.into_bundle());
+    }
+
+    Ok(())
+}
+
+/// Returns the [`Bytecode`] for override `code`, reusing the one of an earlier override of the same
+/// code.
+fn override_bytecode(code: Bytes) -> Result<Bytecode, BytecodeDecodeError> {
+    if code.is_empty() || code.len() > MAX_CODE_SIZE_AMSTERDAM {
+        return Bytecode::new_raw_checked(code)
+    }
+    if let Some(bytecode) = OVERRIDE_BYTECODES.get(&code) {
+        return Ok(bytecode)
+    }
+
+    let bytecode = Bytecode::new_raw_checked(code)?;
+    bytecode.hash_slow();
+    // The key shares the bytecode's buffer, so the cache holds each code once.
+    OVERRIDE_BYTECODES.insert(bytecode.original_bytes(), bytecode.clone());
+    Ok(bytecode)
 }
 
 /// Attaches `bal` to the database, positioned at the state right before the transaction at
@@ -75,27 +253,18 @@ mod tests {
 
     use super::*;
     use alloy_eip7928::{BalanceChange, StorageChange};
-    use alloy_primitives::{Address, Bytes, U256};
-    use alloy_rpc_types_eth::state::AccountOverride;
+    use alloy_primitives::{keccak256, Address, Bytes, U256};
     use evm2::evm::{AccountBal, AccountInfo, Bal, BalChanges, InMemoryDB};
-    use reth_primitives_traits::{account_key, WordIndex};
-
-    /// The word index of a slot below 2^32.
-    fn word(slot: U256) -> WordIndex {
-        slot.to()
-    }
 
     #[test]
-    fn overrides_are_refused_unless_empty() {
-        assert!(refuse_block_overrides(&BlockOverrides::default()).is_ok());
-        assert!(refuse_state_overrides(&StateOverride::default()).is_ok());
+    fn code_overrides_reuse_bytecode() {
+        let code = Bytes::from_static(&[0x60, 0x01, 0x5b, 0x00]);
+        let first = override_bytecode(code.clone()).unwrap();
+        let second = override_bytecode(code.clone()).unwrap();
 
-        let block = BlockOverrides { number: Some(U256::ONE), ..Default::default() };
-        assert!(matches!(refuse_block_overrides(&block), Err(EthApiError::Unsupported(_))));
-
-        let balance = AccountOverride { balance: Some(U256::ONE), ..Default::default() };
-        let state = StateOverride::from_iter([(Address::with_last_byte(1), balance)]);
-        assert!(matches!(refuse_state_overrides(&state), Err(EthApiError::Unsupported(_))));
+        // Both overrides share one allocation, and with it the code hash and jump table.
+        assert_eq!(first.original_byte_slice().as_ptr(), second.original_byte_slice().as_ptr());
+        assert_eq!(second.hash_slow(), keccak256(&code));
     }
 
     #[test]
@@ -139,18 +308,12 @@ mod tests {
 
         // before tx 0, none of the block's writes are visible
         attach_bal_before_tx(&mut state, &bal, 0);
-        assert_eq!(
-            state.get_storage(&account_key(&covered), &word(written_slot)).unwrap(),
-            U256::from(11)
-        );
+        assert_eq!(evm2::read_slot(&mut state, &covered, &written_slot).unwrap(), U256::from(11));
         assert_eq!(state.get_account(&covered).unwrap().unwrap().balance, U256::from(7));
 
         // before tx 2, the storage write of tx 1 is visible, the balance change of tx 2 is not
         attach_bal_before_tx(&mut state, &bal, 2);
-        assert_eq!(
-            state.get_storage(&account_key(&covered), &word(written_slot)).unwrap(),
-            U256::from(42)
-        );
+        assert_eq!(evm2::read_slot(&mut state, &covered, &written_slot).unwrap(), U256::from(42));
         assert_eq!(state.get_account(&covered).unwrap().unwrap().balance, U256::from(7));
 
         // before tx 3, the balance change of tx 2 is visible
@@ -158,10 +321,7 @@ mod tests {
         assert_eq!(state.get_account(&covered).unwrap().unwrap().balance, U256::from(1000));
 
         // reads not covered by the BAL fall back to the underlying database
-        assert_eq!(
-            state.get_storage(&account_key(&covered), &word(read_slot)).unwrap(),
-            U256::from(99)
-        );
+        assert_eq!(evm2::read_slot(&mut state, &covered, &read_slot).unwrap(), U256::from(99));
         assert_eq!(state.get_account(&uncovered).unwrap().unwrap().balance, U256::from(3));
     }
 }
