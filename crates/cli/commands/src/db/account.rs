@@ -19,11 +19,7 @@ pub struct AccountArgs {
 impl AccountArgs {
     /// Returns the selected account.
     pub fn account(self) -> AccountRef {
-        match (self.address, self.id) {
-            (Some(address), _) => AccountRef::Address(address),
-            (None, Some(id)) => AccountRef::Id(id),
-            (None, None) => unreachable!("clap requires an address or an id"),
-        }
+        AccountRef::new(self.address, self.id).expect("clap requires an address or an id")
     }
 }
 
@@ -37,6 +33,15 @@ pub enum AccountRef {
 }
 
 impl AccountRef {
+    /// The account named by `address`, else by `id`, if either is given.
+    pub const fn new(address: Option<Address>, id: Option<AccountKey>) -> Option<Self> {
+        match (address, id) {
+            (Some(address), _) => Some(Self::Address(address)),
+            (None, Some(id)) => Some(Self::Id(id)),
+            (None, None) => None,
+        }
+    }
+
     /// The id that keys the account's words.
     pub const fn id(self) -> AccountKey {
         match self {

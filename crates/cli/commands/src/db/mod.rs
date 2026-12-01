@@ -27,6 +27,7 @@ mod static_file_header;
 mod stats;
 /// DB List TUI
 mod tui;
+mod words;
 
 /// `reth db` command
 #[derive(Debug, Parser)]

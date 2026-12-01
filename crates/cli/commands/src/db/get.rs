@@ -1,4 +1,4 @@
-use super::account::parse_u32;
+use super::account::{parse_u32, AccountRef};
 use alloy_primitives::{hex, Address, BlockHash};
 use clap::Parser;
 use reth_db::{
@@ -20,7 +20,7 @@ use reth_db_api::{
 use reth_db_common::DbTool;
 use reth_node_api::{HeaderTy, ReceiptTy, TxTy};
 use reth_node_builder::NodeTypesWithDB;
-use reth_primitives_traits::{account_key, AccountKey, StorageEntry, ValueWithSubKey, WordIndex};
+use reth_primitives_traits::{AccountKey, StorageEntry, ValueWithSubKey, WordIndex};
 use reth_provider::{
     providers::ProviderNodeTypes, ChangeSetReader, RocksDBProviderFactory,
     StaticFileProviderFactory,
@@ -157,7 +157,7 @@ impl Command {
                 get_rocksdb(tool, table, key.as_deref(), id, history)?;
             }
             Subcommand::StaticFile { segment, key, subkey, address, id, raw } => {
-                let account = address.as_ref().map(account_key).or(id);
+                let account = AccountRef::new(address, id).map(AccountRef::id);
                 if account.is_some() && segment != StaticFileSegment::StorageChangeSets {
                     eyre::bail!("--address and --id are only supported for storage-changesets");
                 }
@@ -470,7 +470,7 @@ fn get_rocksdb_storage_history(
     let account = match (id, key) {
         (Some(id), _) => id,
         (None, Some(key)) => match parse_address(key) {
-            Ok(address) => account_key(&address),
+            Ok(address) => AccountRef::Address(address).id(),
             Err(e) if looks_like_address(key) => return Err(e),
             Err(_) => {
                 if all_shards || block.is_some() || storage_key.is_some() {
@@ -747,6 +747,7 @@ mod tests {
         models::{storage_sharded_key::StorageShardedKey, ShardedKey, StorageBeforeTx},
         AccountsHistory, HashedAccounts, Headers, StageCheckpoints, StoragesHistory,
     };
+    use reth_primitives_traits::account_key;
     use reth_provider::StaticFileWriter;
 
     /// A helper type to parse Args more easily
@@ -900,11 +901,16 @@ mod tests {
             };
             let block = table_key::<Headers>(&key).unwrap();
             let word = subkey.as_deref().map(parse_u32).transpose().unwrap();
-            storage_changeset_rows(&provider, block, address.as_ref().map(account_key).or(id), word)
-                .unwrap()
-                .into_iter()
-                .map(|(key, entry)| (key.address(), entry.key, entry.value.to::<u64>()))
-                .collect::<Vec<_>>()
+            storage_changeset_rows(
+                &provider,
+                block,
+                AccountRef::new(address, id).map(AccountRef::id),
+                word,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|(key, entry)| (key.address(), entry.key, entry.value.to::<u64>()))
+            .collect::<Vec<_>>()
         };
 
         let one = vec![(id, 7, 5)];
