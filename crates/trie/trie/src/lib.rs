@@ -34,9 +34,6 @@ pub mod proof;
 /// Merkle proof generation v2 (leaf-only implementation).
 pub mod proof_v2;
 
-/// Trie witness generation.
-pub mod witness;
-
 /// Trie changeset computation.
 pub mod changesets;
 

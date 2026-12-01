@@ -31,7 +31,7 @@ reth-tasks = { workspace = true, features = ["rayon"] }
 reth-rpc-convert.workspace = true
 evm2-inspectors = { workspace = true, features = ["std"] }
 reth-network-peers = { workspace = true, features = ["secp256k1"] }
-reth-evm = { workspace = true, features = ["witness"] }
+reth-evm.workspace = true
 reth-evm-ethereum = { workspace = true, features = ["std"] }
 reth-rpc-eth-types.workspace = true
 reth-rpc-server-types.workspace = true
@@ -57,7 +57,6 @@ alloy-rpc-client.workspace = true
 alloy-rpc-types-beacon = { workspace = true, features = ["ssz"] }
 alloy-rpc-types.workspace = true
 alloy-rpc-types-eth = { workspace = true, features = ["serde"] }
-alloy-rpc-types-debug.workspace = true
 alloy-rpc-types-trace.workspace = true
 alloy-rpc-types-mev.workspace = true
 alloy-rpc-types-txpool.workspace = true

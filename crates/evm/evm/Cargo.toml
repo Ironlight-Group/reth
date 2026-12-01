@@ -17,7 +17,7 @@ reth-execution-types.workspace = true
 reth-metrics = { workspace = true, optional = true }
 reth-primitives-traits.workspace = true
 reth-storage-api.workspace = true
-reth-storage-errors = { workspace = true, optional = true }
+reth-storage-errors.workspace = true
 reth-trie-common.workspace = true
 
 evm2 = { workspace = true, features = ["block"] }
@@ -27,8 +27,6 @@ alloy-primitives.workspace = true
 alloy-eips.workspace = true
 alloy-consensus.workspace = true
 alloy-eip7928.workspace = true
-alloy-rlp = { workspace = true, optional = true }
-alloy-rpc-types-debug = { workspace = true, optional = true }
 
 auto_impl.workspace = true
 futures-util.workspace = true
@@ -87,10 +85,8 @@ std = [
     "tracing?/std",
     "alloy-eip7928/std",
     "fixed-cache/std",
-    "alloy-rlp?/std",
 ]
 metrics = ["std", "dep:metrics", "dep:reth-metrics"]
-witness = ["dep:alloy-rlp", "dep:alloy-rpc-types-debug", "dep:reth-storage-errors"]
 test-utils = [
     "reth-primitives-traits/test-utils",
     "reth-trie-common/test-utils",

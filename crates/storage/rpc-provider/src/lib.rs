@@ -1324,15 +1324,6 @@ where
     ) -> Result<reth_trie::DecodedMultiProofV2, ProviderError> {
         Err(ProviderError::UnsupportedProvider)
     }
-
-    fn witness(
-        &self,
-        _input: TrieInput,
-        _target: HashedPostState,
-        _mode: reth_trie::ExecutionWitnessMode,
-    ) -> Result<Vec<alloy_primitives::Bytes>, ProviderError> {
-        Err(ProviderError::UnsupportedProvider)
-    }
 }
 
 impl<P, Node, N> reth_storage_api::HashedPostStateProvider

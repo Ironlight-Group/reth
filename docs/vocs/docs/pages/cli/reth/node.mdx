@@ -835,18 +835,10 @@ Debug:
       --debug.invalid-block-hook <INVALID_BLOCK_HOOK>
           Determines which type of invalid block hook to install
 
-          Example: `witness,prestate`
+          Example: `prestate,opcode`
 
-          [default: witness]
-          [possible values: witness, pre-state, opcode]
-
-      --debug.healthy-node-rpc-url <URL>
-          The RPC URL of a healthy node to use for comparing invalid block hook results against.
-
-          Debug setting that enables execution witness comparison for troubleshooting bad blocks.
-          When enabled, the node will collect execution witnesses from the specified source and
-          compare them against local execution when a bad block is encountered, helping identify
-          discrepancies in state execution.
+          [default: prestate]
+          [possible values: pre-state, opcode]
 
       --ethstats <ETHSTATS>
           The URL of the ethstats server to connect to. Example: `nodename:secret@host:port`

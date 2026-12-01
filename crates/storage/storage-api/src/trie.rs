@@ -4,8 +4,8 @@ use reth_primitives_traits::Account;
 use reth_storage_errors::provider::ProviderResult;
 use reth_trie_common::{
     updates::{StorageTrieUpdatesSorted, TrieUpdates, TrieUpdatesSorted},
-    AccountProof, DecodedMultiProofV2, ExecutionWitnessMode, HashedPostState, HashedStorage,
-    MultiProof, MultiProofTargets, MultiProofTargetsV2, StorageMultiProof, StorageProof, TrieInput,
+    AccountProof, DecodedMultiProofV2, HashedPostState, HashedStorage, MultiProof,
+    MultiProofTargets, MultiProofTargetsV2, StorageMultiProof, StorageProof, TrieInput,
 };
 
 /// A type that can compute the state root of a given post state.
@@ -176,14 +176,6 @@ pub trait StateProofProvider {
         targets: MultiProofTargetsV2,
         requires_masks: bool,
     ) -> ProviderResult<DecodedMultiProofV2>;
-
-    /// Get trie witness for provided state using the given witness generation mode.
-    fn witness(
-        &self,
-        input: TrieInput,
-        target: HashedPostState,
-        mode: ExecutionWitnessMode,
-    ) -> ProviderResult<Vec<Bytes>>;
 }
 
 /// Trie Writer

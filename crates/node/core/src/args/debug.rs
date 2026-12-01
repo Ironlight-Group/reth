@@ -90,28 +90,14 @@ pub struct DebugArgs {
 
     /// Determines which type of invalid block hook to install
     ///
-    /// Example: `witness,prestate`
+    /// Example: `prestate,opcode`
     #[arg(
         long = "debug.invalid-block-hook",
         help_heading = "Debug",
         value_parser = InvalidBlockSelectionValueParser::default(),
-        default_value = "witness"
+        default_value = "prestate"
     )]
     pub invalid_block_hook: Option<InvalidBlockSelection>,
-
-    /// The RPC URL of a healthy node to use for comparing invalid block hook results against.
-    ///
-    ///Debug setting that enables execution witness comparison for troubleshooting bad blocks.
-    /// When enabled, the node will collect execution witnesses from the specified source and
-    /// compare them against local execution when a bad block is encountered, helping identify
-    /// discrepancies in state execution.
-    #[arg(
-        long = "debug.healthy-node-rpc-url",
-        help_heading = "Debug",
-        value_name = "URL",
-        verbatim_doc_comment
-    )]
-    pub healthy_node_rpc_url: Option<String>,
 
     /// The URL of the ethstats server to connect to.
     /// Example: `nodename:secret@host:port`
@@ -147,7 +133,6 @@ impl Default for DebugArgs {
             reorg_depth: None,
             engine_api_store: None,
             invalid_block_hook: Some(InvalidBlockSelection::default()),
-            healthy_node_rpc_url: None,
             ethstats: None,
             startup_sync_state_idle: false,
             lazy_kzg_settings: false,
@@ -163,14 +148,14 @@ impl Default for DebugArgs {
 ///
 /// ```
 /// use reth_node_core::args::{InvalidBlockHookType, InvalidBlockSelection};
-/// let config: InvalidBlockSelection = vec![InvalidBlockHookType::Witness].into();
+/// let config: InvalidBlockSelection = vec![InvalidBlockHookType::PreState].into();
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, derive_more::Deref)]
 pub struct InvalidBlockSelection(HashSet<InvalidBlockHookType>);
 
 impl Default for InvalidBlockSelection {
     fn default() -> Self {
-        Self([InvalidBlockHookType::Witness].into())
+        Self([InvalidBlockHookType::PreState].into())
     }
 }
 
@@ -187,15 +172,11 @@ impl InvalidBlockSelection {
     ///
     /// ```
     /// use reth_node_core::args::{InvalidBlockHookType, InvalidBlockSelection};
-    /// let selection = vec!["witness", "prestate", "opcode"];
+    /// let selection = vec!["prestate", "opcode"];
     /// let config = InvalidBlockSelection::try_from_selection(selection).unwrap();
     /// assert_eq!(
     ///     config,
-    ///     InvalidBlockSelection::from([
-    ///         InvalidBlockHookType::Witness,
-    ///         InvalidBlockHookType::PreState,
-    ///         InvalidBlockHookType::Opcode
-    ///     ])
+    ///     InvalidBlockSelection::from([InvalidBlockHookType::PreState, InvalidBlockHookType::Opcode])
     /// );
     /// ```
     ///
@@ -203,15 +184,11 @@ impl InvalidBlockSelection {
     ///
     /// ```
     /// use reth_node_core::args::{InvalidBlockHookType, InvalidBlockSelection};
-    /// let selection = vec!["witness", "prestate", "opcode", "witness", "prestate"];
+    /// let selection = vec!["prestate", "opcode", "prestate"];
     /// let config = InvalidBlockSelection::try_from_selection(selection).unwrap();
     /// assert_eq!(
     ///     config,
-    ///     InvalidBlockSelection::from([
-    ///         InvalidBlockHookType::Witness,
-    ///         InvalidBlockHookType::PreState,
-    ///         InvalidBlockHookType::Opcode
-    ///     ])
+    ///     InvalidBlockSelection::from([InvalidBlockHookType::PreState, InvalidBlockHookType::Opcode])
     /// );
     /// ```
     pub fn try_from_selection<I, T>(selection: I) -> Result<Self, T::Error>
@@ -321,8 +298,6 @@ impl TypedValueParser for InvalidBlockSelectionValueParser {
 )]
 #[strum(serialize_all = "kebab-case")]
 pub enum InvalidBlockHookType {
-    /// A witness value enum
-    Witness,
     /// A prestate trace value enum
     PreState,
     /// An opcode trace value enum
@@ -334,7 +309,6 @@ impl FromStr for InvalidBlockHookType {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
-            "witness" => Self::Witness,
             "prestate" => Self::PreState,
             "opcode" => Self::Opcode,
             _ => return Err(ParseError::VariantNotFound),
@@ -402,54 +376,42 @@ mod tests {
     #[test]
     fn test_parse_invalid_block_args() {
         let expected_args = DebugArgs {
-            invalid_block_hook: Some(InvalidBlockSelection::from([InvalidBlockHookType::Witness])),
+            invalid_block_hook: Some(InvalidBlockSelection::from([InvalidBlockHookType::PreState])),
             ..Default::default()
         };
         let args = CommandParser::<DebugArgs>::parse_from([
             "reth",
             "--debug.invalid-block-hook",
-            "witness",
+            "prestate",
         ])
         .args;
         assert_eq!(args, expected_args);
 
         let expected_args = DebugArgs {
             invalid_block_hook: Some(InvalidBlockSelection::from([
-                InvalidBlockHookType::Witness,
                 InvalidBlockHookType::PreState,
+                InvalidBlockHookType::Opcode,
             ])),
             ..Default::default()
         };
-        let args = CommandParser::<DebugArgs>::parse_from([
-            "reth",
-            "--debug.invalid-block-hook",
-            "witness,prestate",
-        ])
-        .args;
-        assert_eq!(args, expected_args);
+        for value in ["prestate,opcode", "prestate,opcode,opcode", "opcode,prestate,opcode"] {
+            let args = CommandParser::<DebugArgs>::parse_from([
+                "reth",
+                "--debug.invalid-block-hook",
+                value,
+            ])
+            .args;
+            assert_eq!(args, expected_args);
+        }
+    }
 
-        let args = CommandParser::<DebugArgs>::parse_from([
+    #[test]
+    fn test_witness_hook_is_rejected() {
+        assert!(CommandParser::<DebugArgs>::try_parse_from([
             "reth",
             "--debug.invalid-block-hook",
-            "witness,prestate,prestate",
+            "witness",
         ])
-        .args;
-        assert_eq!(args, expected_args);
-
-        let args = CommandParser::<DebugArgs>::parse_from([
-            "reth",
-            "--debug.invalid-block-hook",
-            "witness,witness,prestate",
-        ])
-        .args;
-        assert_eq!(args, expected_args);
-
-        let args = CommandParser::<DebugArgs>::parse_from([
-            "reth",
-            "--debug.invalid-block-hook",
-            "prestate,witness,prestate",
-        ])
-        .args;
-        assert_eq!(args, expected_args);
+        .is_err());
     }
 }

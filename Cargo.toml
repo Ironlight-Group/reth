@@ -24,7 +24,6 @@ members = [
     "crates/consensus/debug-client/",
     "crates/dst/",
     "crates/e2e-test-utils/",
-    "crates/engine/invalid-block-hooks/",
     "crates/engine/local",
     "crates/engine/primitives/",
     "crates/engine/execution-cache/",
@@ -378,7 +377,6 @@ reth-execution-types = { path = "crates/evm/execution-types", default-features =
 reth-exex = { path = "crates/exex/exex" }
 reth-exex-types = { path = "crates/exex/types" }
 reth-fs-util = { path = "crates/fs-util" }
-reth-invalid-block-hooks = { path = "crates/engine/invalid-block-hooks" }
 reth-ipc = { path = "crates/rpc/ipc" }
 reth-libmdbx = { path = "crates/storage/libmdbx-rs" }
 reth-lru = { path = "crates/lru" }

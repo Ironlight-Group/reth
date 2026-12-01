@@ -4,7 +4,6 @@ use alloy_genesis::ChainConfig;
 use alloy_primitives::{hex::decode, uint, Address, Bytes, B256, U256, U64};
 use alloy_rlp::{Decodable, Encodable};
 use alloy_rpc_types::BlockTransactionsKind;
-use alloy_rpc_types_debug::ExecutionWitness;
 use alloy_rpc_types_eth::{
     state::EvmOverrides, Account, AccountInfo, BlockError, Bundle, Index, StateContext,
 };
@@ -34,10 +33,7 @@ use reth_rpc_eth_api::{
     helpers::{EthTransactions, TraceExt},
     AsEthApiError, FromEthApiError, FromEvmError, RpcConvert, RpcNodeCore,
 };
-use reth_rpc_eth_types::{
-    error::unsupported::execution_witness_unsupported, utils::CallManyBudget, EthApiError,
-    StateCacheDb,
-};
+use reth_rpc_eth_types::{utils::CallManyBudget, EthApiError, StateCacheDb};
 use reth_rpc_server_types::{result::internal_rpc_err, ToRpcResult};
 use reth_storage_api::{
     BlockIdReader, BlockReaderIdExt, HashedPostStateProvider, HeaderProvider, ProviderBlock,
@@ -46,9 +42,7 @@ use reth_storage_api::{
 };
 use reth_tasks::{cancel::is_cancelled, pool::BlockingTaskGuard, Runtime};
 use reth_transaction_pool::TransactionPool;
-use reth_trie_common::{
-    updates::TrieUpdates, ExecutionWitnessMode, HashedPostState, HashedStorage,
-};
+use reth_trie_common::{updates::TrieUpdates, HashedPostState, HashedStorage};
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::sync::{AcquireError, OwnedSemaphorePermit};
@@ -641,24 +635,6 @@ where
             .await
     }
 
-    /// Refuses the request: the chain has no state trie, so there are no trie nodes to witness.
-    pub async fn debug_execution_witness_by_block_hash(
-        &self,
-        _hash: B256,
-        _mode: Option<ExecutionWitnessMode>,
-    ) -> Result<ExecutionWitness, Eth::Error> {
-        Err(execution_witness_unsupported().into())
-    }
-
-    /// Refuses the request: the chain has no state trie, so there are no trie nodes to witness.
-    pub async fn debug_execution_witness(
-        &self,
-        _block_id: BlockId,
-        _mode: Option<ExecutionWitnessMode>,
-    ) -> Result<ExecutionWitness, Eth::Error> {
-        Err(execution_witness_unsupported().into())
-    }
-
     /// Returns account information, including the storage root, after replaying the block through
     /// the transaction at the given index.
     pub async fn debug_account_at(
@@ -1194,26 +1170,6 @@ where
         Self::debug_trace_call_many(self, bundles, state_context, opts).await.map_err(Into::into)
     }
 
-    /// Handler for `debug_executionWitness`
-    async fn debug_execution_witness(
-        &self,
-        block: BlockId,
-        mode: Option<ExecutionWitnessMode>,
-    ) -> RpcResult<ExecutionWitness> {
-        let _permit = self.acquire_trace_permit().await;
-        Self::debug_execution_witness(self, block, mode).await.map_err(Into::into)
-    }
-
-    /// Handler for `debug_executionWitnessByBlockHash`
-    async fn debug_execution_witness_by_block_hash(
-        &self,
-        hash: B256,
-        mode: Option<ExecutionWitnessMode>,
-    ) -> RpcResult<ExecutionWitness> {
-        let _permit = self.acquire_trace_permit().await;
-        Self::debug_execution_witness_by_block_hash(self, hash, mode).await.map_err(Into::into)
-    }
-
     /// Handler for `debug_accountAt`
     async fn debug_account_at(
         &self,
@@ -1675,39 +1631,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code(), -32001);
-    }
-
-    #[tokio::test]
-    async fn execution_witness_is_refused() {
-        let eth_api = EthApi::<_, EthRpcConverter<ChainSpec>>::builder(
-            NoopProvider::default(),
-            testing_pool(),
-            NoopNetwork::default(),
-            EthEvmConfig::mainnet(),
-        )
-        .build();
-        let debug_api = DebugApi::new(
-            eth_api,
-            BlockingTaskGuard::new(1),
-            &Runtime::test(),
-            futures::stream::empty(),
-        );
-        let refused = |err: EthApiError| {
-            assert!(
-                matches!(
-                    err,
-                    EthApiError::Unsupported(
-                        "the chain has no state trie, so execution witnesses are not served"
-                    )
-                ),
-                "{err}"
-            );
-        };
-
-        refused(debug_api.debug_execution_witness(BlockId::latest(), None).await.unwrap_err());
-        refused(
-            debug_api.debug_execution_witness_by_block_hash(B256::ZERO, None).await.unwrap_err(),
-        );
     }
 
     #[cfg(feature = "js-tracer")]

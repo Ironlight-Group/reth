@@ -28,7 +28,6 @@ reth-engine-util.workspace = true
 reth-evm.workspace = true
 reth-exex.workspace = true
 reth-fs-util.workspace = true
-reth-invalid-block-hooks.workspace = true
 reth-network-api.workspace = true
 reth-network-p2p.workspace = true
 reth-network.workspace = true
@@ -83,7 +82,6 @@ jsonrpsee.workspace = true
 fdlimit.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
-reqwest.workspace = true
 
 # tracing
 tracing.workspace = true

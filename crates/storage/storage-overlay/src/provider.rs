@@ -24,16 +24,11 @@ use reth_trie::{
     hashed_cursor::{HashedCursorFactory, HashedPostStateCursorFactory},
     proof::{Proof, StorageProof as TrieStorageProof},
     proof_v2::ProofCursorMetrics,
-    trie_cursor::{
-        InMemoryTrieCursor, InMemoryTrieCursorFactory, TrieCursor, TrieCursorFactory,
-        TrieStorageCursor,
-    },
+    trie_cursor::{InMemoryTrieCursor, TrieCursor, TrieCursorFactory, TrieStorageCursor},
     updates::TrieUpdates,
-    witness::TrieWitness,
-    AccountProof, DecodedMultiProofV2, ExecutionWitnessMode, HashedPostState,
-    HashedPostStateSorted, HashedStorage, KeccakKeyHasher, MultiProof, MultiProofTargets,
-    MultiProofTargetsV2, StateRoot, StorageMultiProof, StorageProof, StorageRoot, TrieInput,
-    TrieInputSorted,
+    AccountProof, DecodedMultiProofV2, HashedPostState, HashedPostStateSorted, HashedStorage,
+    KeccakKeyHasher, MultiProof, MultiProofTargets, MultiProofTargetsV2, StateRoot,
+    StorageMultiProof, StorageProof, StorageRoot, TrieInput, TrieInputSorted,
 };
 use reth_trie_db::{
     DatabaseAccountTrieCursor, DatabaseHashedCursorFactory, DatabaseProof, DatabaseStateRoot,
@@ -806,37 +801,6 @@ where
             }
         };
         cached.calculator.multiproof(targets)
-    }
-
-    fn witness(
-        &self,
-        input: TrieInput,
-        target: HashedPostState,
-        mode: ExecutionWitnessMode,
-    ) -> ProviderResult<Vec<alloy_primitives::Bytes>> {
-        reth_trie_db::with_adapter!(self.provider(), |A| {
-            let TrieInputSorted { nodes, state, prefix_sets } =
-                self.build_overlay(TrieInputSorted::from_unsorted(input), false)?;
-            let witness = TrieWitness::new(
-                InMemoryTrieCursorFactory::new(
-                    DatabaseTrieCursorFactory::<_, A>::new(self.provider().tx()),
-                    nodes.as_ref(),
-                ),
-                HashedPostStateCursorFactory::new(
-                    DatabaseHashedCursorFactory::new(self.provider().tx()),
-                    state.as_ref(),
-                ),
-            )
-            .with_prefix_sets_mut(prefix_sets)
-            .with_execution_witness_mode(mode);
-            let witness =
-                if mode.is_canonical() { witness } else { witness.always_include_root_node() };
-            let mut values: Vec<_> = witness.compute(target)?.into_values().collect();
-            if mode.is_canonical() {
-                values.sort_unstable();
-            }
-            Ok(values)
-        })
     }
 }
 

@@ -11,6 +11,10 @@
 #![cfg_attr(not(test), warn(unused_crate_dependencies))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+// Only the crate features forward to these.
+use evm2 as _;
+use reth_trie_common as _;
+
 pub use reth_ethereum_engine_primitives::{EthEngineTypes, EthPayloadTypes};
 
 pub mod evm;
@@ -29,6 +33,5 @@ pub mod engine;
 pub use engine::EthereumEngineValidator;
 
 pub mod engine_ssz_proxy;
-pub mod engine_ssz_witness;
 
 pub mod snap;

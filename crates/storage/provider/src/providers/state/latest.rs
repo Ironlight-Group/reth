@@ -1,7 +1,7 @@
 use crate::{
     AccountReader, BlockHashReader, HashedPostStateProvider, StateProvider, StateRootProvider,
 };
-use alloy_primitives::{Address, BlockNumber, Bytes, StorageKey, StorageValue, B256};
+use alloy_primitives::{Address, BlockNumber, StorageKey, StorageValue, B256};
 use reth_db_api::{cursor::DbDupCursorRO, tables, transaction::DbTx};
 use reth_primitives_traits::{
     hashed_account_key, hashed_word_index, Account, AccountKey, Bytecode, WordIndex,
@@ -11,15 +11,12 @@ use reth_storage_api::{
 };
 use reth_storage_errors::provider::{ProviderError, ProviderResult};
 use reth_trie::{
-    hashed_cursor::HashedPostStateCursorFactory,
     proof::{Proof, StorageProof},
     proof_v2::MultiProofCalculator,
-    trie_cursor::InMemoryTrieCursorFactory,
     updates::TrieUpdates,
-    witness::TrieWitness,
-    AccountProof, DecodedMultiProofV2, ExecutionWitnessMode, HashedPostState, HashedStorage,
-    KeccakKeyHasher, MultiProof, MultiProofTargets, MultiProofTargetsV2, StateRoot,
-    StorageMultiProof, StorageRoot, TrieInput, TrieInputSorted,
+    AccountProof, DecodedMultiProofV2, HashedPostState, HashedStorage, KeccakKeyHasher, MultiProof,
+    MultiProofTargets, MultiProofTargetsV2, StateRoot, StorageMultiProof, StorageRoot, TrieInput,
+    TrieInputSorted,
 };
 use reth_trie_db::{DatabaseProof, DatabaseStateRoot, DatabaseStorageProof, DatabaseStorageRoot};
 
@@ -250,37 +247,6 @@ impl<Provider: DBProvider + StorageSettingsCache> StateProofProvider
             )
             .multiproof(targets)
             .map_err(ProviderError::from)
-        })
-    }
-
-    fn witness(
-        &self,
-        input: TrieInput,
-        target: HashedPostState,
-        mode: ExecutionWitnessMode,
-    ) -> ProviderResult<Vec<Bytes>> {
-        reth_trie_db::with_adapter!(self.0, |A| {
-            let nodes_sorted = input.nodes.into_sorted();
-            let state_sorted = input.state.into_sorted();
-            let witness = TrieWitness::new(
-                InMemoryTrieCursorFactory::new(
-                    reth_trie_db::DatabaseTrieCursorFactory::<_, A>::new(self.tx()),
-                    &nodes_sorted,
-                ),
-                HashedPostStateCursorFactory::new(
-                    reth_trie_db::DatabaseHashedCursorFactory::new(self.tx()),
-                    &state_sorted,
-                ),
-            )
-            .with_prefix_sets_mut(input.prefix_sets)
-            .with_execution_witness_mode(mode);
-            let witness =
-                if mode.is_canonical() { witness } else { witness.always_include_root_node() };
-            let mut values: Vec<_> = witness.compute(target)?.into_values().collect();
-            if mode.is_canonical() {
-                values.sort_unstable();
-            }
-            Ok(values)
         })
     }
 }

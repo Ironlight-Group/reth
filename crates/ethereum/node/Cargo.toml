@@ -48,7 +48,6 @@ reth-network-p2p.workspace = true
 # ethereum
 alloy-consensus.workspace = true
 alloy-eips.workspace = true
-alloy-rlp.workspace = true
 alloy-primitives.workspace = true
 jsonrpsee.workspace = true
 alloy-network.workspace = true
@@ -62,7 +61,6 @@ tokio-util.workspace = true
 # misc
 eyre.workspace = true
 ethereum_ssz.workspace = true
-ethereum_ssz_derive.workspace = true
 futures.workspace = true
 http-body-util.workspace = true
 serde.workspace = true

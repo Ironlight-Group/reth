@@ -12,17 +12,14 @@ pub use reth_rpc_builder::{
 };
 use reth_storage_overlay::OverlayManager;
 
-use crate::{
-    invalid_block_hook::InvalidBlockHookExt, txpool_prewarm, ConfigureEngineEvm,
-    ConsensusEngineEvent, ConsensusEngineHandle,
-};
+use crate::{txpool_prewarm, ConfigureEngineEvm, ConsensusEngineEvent, ConsensusEngineHandle};
 use alloy_network::Ethereum;
 use alloy_rpc_types::engine::ClientVersionV1;
 use alloy_rpc_types_engine::ExecutionData;
 use jsonrpsee::RpcModule;
 use parking_lot::Mutex;
 use reth_chain_state::CanonStateSubscriptions;
-use reth_chainspec::{ChainSpecProvider, EthChainSpec, EthereumHardforks, Hardforks};
+use reth_chainspec::{ChainSpecProvider, EthereumHardforks, Hardforks};
 use reth_node_api::{
     AddOnsContext, BlockTy, EngineApiValidator, EngineTypes, FullNodeComponents, FullNodeTypes,
     NodeAddOns, NodeTypes, PayloadTypes, PayloadValidator, PrimitivesTy, TreeConfig,
@@ -1545,8 +1542,6 @@ where
         overlay_manager: OverlayManager<PrimitivesTy<Node::Types>>,
     ) -> eyre::Result<Self::EngineValidator> {
         let validator = self.payload_validator_builder.build(ctx).await?;
-        let data_dir = ctx.config.datadir.clone().resolve_datadir(ctx.config.chain.chain());
-        let invalid_block_hook = ctx.create_invalid_block_hook(&data_dir).await?;
 
         let txpool_prewarming = tree_config.txpool_prewarming();
         let mut validator = BasicEngineValidator::new(
@@ -1555,7 +1550,7 @@ where
             ctx.node.evm_config().clone(),
             validator,
             tree_config,
-            invalid_block_hook,
+            Box::new(reth_engine_primitives::NoopInvalidBlockHook::default()),
             overlay_manager,
             ctx.node.task_executor().clone(),
         );

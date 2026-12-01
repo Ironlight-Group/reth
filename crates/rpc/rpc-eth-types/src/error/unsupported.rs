@@ -1,5 +1,4 @@
-//! Requests this chain refuses: `eth_` storage reads, state and block overrides, and execution
-//! witnesses.
+//! Requests this chain refuses: `eth_` storage reads and state and block overrides.
 
 use super::EthApiError;
 use alloy_rpc_types_eth::{simulate::SimBlock, state::StateOverride, BlockOverrides};
@@ -10,12 +9,6 @@ pub const fn storage_by_address_unsupported() -> EthApiError {
     EthApiError::Unsupported(
         "storage is keyed by account id, so the eth_ storage methods are not served",
     )
-}
-
-/// Refusal of `debug_executionWitness`: the chain has no state trie, so there are no trie nodes to
-/// witness.
-pub const fn execution_witness_unsupported() -> EthApiError {
-    EthApiError::Unsupported("the chain has no state trie, so execution witnesses are not served")
 }
 
 /// Refuses RPC block overrides that set any field.

@@ -1,6 +1,6 @@
 //! Errors when computing the state root.
 
-use alloc::{boxed::Box, string::ToString};
+use alloc::boxed::Box;
 use alloy_primitives::{Bytes, B256};
 use nybbles::Nibbles;
 use reth_storage_errors::{db::DatabaseError, provider::ProviderError};
@@ -187,33 +187,4 @@ pub enum SparseTrieErrorKind {
     /// Other.
     #[error(transparent)]
     Other(#[from] Box<dyn core::error::Error + Send + Sync>),
-}
-
-/// Trie witness errors.
-#[derive(Error, Debug)]
-pub enum TrieWitnessError {
-    /// Error gather proofs.
-    #[error(transparent)]
-    Proof(#[from] StateProofError),
-    /// RLP decoding error.
-    #[error(transparent)]
-    Rlp(#[from] alloy_rlp::Error),
-    /// Sparse state trie error.
-    #[error(transparent)]
-    Sparse(#[from] SparseStateTrieError),
-    /// Missing account.
-    #[error("missing account {_0}")]
-    MissingAccount(B256),
-}
-
-impl From<SparseStateTrieErrorKind> for TrieWitnessError {
-    fn from(error: SparseStateTrieErrorKind) -> Self {
-        Self::Sparse(error.into())
-    }
-}
-
-impl From<TrieWitnessError> for ProviderError {
-    fn from(error: TrieWitnessError) -> Self {
-        Self::TrieWitnessError(error.to_string())
-    }
 }

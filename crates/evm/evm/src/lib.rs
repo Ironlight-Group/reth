@@ -176,9 +176,6 @@ pub use sender_recovery::SenderRecoveryCache;
 #[cfg(feature = "metrics")]
 pub mod metrics;
 pub mod noop;
-/// Helper types for execution witness generation.
-#[cfg(feature = "witness")]
-pub mod witness;
 
 /// A complete configuration of EVM for Reth.
 ///

@@ -17,7 +17,6 @@ use alloy_transport::TransportError;
 use jsonrpsee::types::error::ErrorCode;
 use reth_network_peers::NodeRecord;
 use reth_rpc_server_types::RethRpcModule;
-use reth_trie_common::ExecutionWitnessMode;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -343,28 +342,6 @@ async fn test_basic_debug_calls(client: &RpcClient) {
         )
         .await
         .unwrap_err();
-
-    for block_id in [
-        BlockId::number(0),
-        BlockId::latest(),
-        BlockId::hash(B256::ZERO),
-        BlockId::hash_canonical(B256::ZERO),
-    ] {
-        let err = client
-            .request::<_, Value>("debug_executionWitness", (block_id, None::<ExecutionWitnessMode>))
-            .await
-            .unwrap_err();
-        assert!(!is_invalid_params(&err));
-    }
-
-    let err = client
-        .request::<_, Value>(
-            "debug_executionWitnessByBlockHash",
-            (B256::ZERO, Some(ExecutionWitnessMode::default())),
-        )
-        .await
-        .unwrap_err();
-    assert!(!is_invalid_params(&err));
 }
 
 async fn test_basic_net_calls(client: &RpcClient) {
