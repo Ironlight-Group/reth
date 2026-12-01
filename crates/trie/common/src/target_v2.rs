@@ -4,6 +4,7 @@ use crate::Nibbles;
 use alloc::vec::Vec;
 use alloy_primitives::{keccak256, map::B256Map, B256};
 use evm2::evm::AccountChanges;
+use reth_primitives_traits::{account_key, hashed_account_key, hashed_word_index};
 
 /// Target describes a proof target. For every proof target given, a proof calculator will calculate
 /// and return all nodes whose path is a prefix of the target's `key_nibbles`.
@@ -140,21 +141,22 @@ impl MultiProofTargetsV2 {
 
             let storage_slots = changes
                 .storage
-                .changed_slots()
-                .map(|(key, _)| ProofV2Target::new(keccak256(B256::from(*key))))
+                .changed_words()
+                .map(|(word, _)| ProofV2Target::new(hashed_word_index(word)))
                 .collect::<Vec<_>>();
             let info_changed = changes.original != changes.current;
             if !info_changed && storage_slots.is_empty() {
                 continue
             }
 
-            let hashed_address = keccak256(changes.address);
             if info_changed {
-                targets.account_targets.push(ProofV2Target::new(hashed_address));
+                targets.account_targets.push(ProofV2Target::new(keccak256(changes.address)));
             }
             if !storage_slots.is_empty() {
                 storage_target_count += storage_slots.len();
-                targets.storage_targets.insert(hashed_address, storage_slots);
+                targets
+                    .storage_targets
+                    .insert(hashed_account_key(account_key(&changes.address)), storage_slots);
             }
         }
 
@@ -363,11 +365,11 @@ mod tests {
             vec![keccak256(address)]
         );
         assert_eq!(
-            targets.storage_targets[&keccak256(address)]
+            targets.storage_targets[&hashed_account_key(account_key(&address))]
                 .iter()
                 .map(ProofV2Target::key)
                 .collect::<Vec<_>>(),
-            vec![keccak256(B256::from(U256::from(7)))]
+            vec![hashed_word_index(7)]
         );
         assert_eq!(count, 1);
     }
@@ -385,7 +387,7 @@ mod tests {
         ]);
         assert!(targets.account_targets.is_empty());
         assert_eq!(targets.storage_targets.len(), 1);
-        assert!(targets.storage_targets.contains_key(&keccak256(retained)));
+        assert!(targets.storage_targets.contains_key(&hashed_account_key(account_key(&retained))));
         assert_eq!(count, 1);
     }
 }

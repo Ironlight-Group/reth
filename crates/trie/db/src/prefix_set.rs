@@ -10,7 +10,7 @@ use reth_db_api::{
     tables,
     transaction::DbTx,
 };
-use reth_primitives_traits::AccountKey;
+use reth_primitives_traits::{hashed_account_key, hashed_word_index, AccountKey};
 use reth_storage_api::{ChangeSetReader, DBProvider, StorageChangeSetReader};
 use reth_storage_errors::provider::ProviderError;
 use reth_trie::{
@@ -59,7 +59,7 @@ where
         let hashed_address = match last_address {
             Some((last, hashed)) if last == address => hashed,
             _ => {
-                let hashed = keccak256(address.to_be_bytes());
+                let hashed = hashed_account_key(address);
                 account_prefix_set.insert(Nibbles::unpack(hashed));
                 last_address = Some((address, hashed));
                 hashed
@@ -68,7 +68,7 @@ where
         storage_prefix_sets
             .entry(hashed_address)
             .or_default()
-            .insert(Nibbles::unpack(keccak256(storage_entry.key.to_be_bytes())));
+            .insert(Nibbles::unpack(hashed_word_index(storage_entry.key)));
     }
 
     Ok(TriePrefixSets {

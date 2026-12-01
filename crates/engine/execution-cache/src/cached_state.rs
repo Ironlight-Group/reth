@@ -1285,17 +1285,21 @@ impl SavedCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{map::HashMap, U256};
+    use alloy_primitives::{map::HashMap, FixedBytes, U256};
     use evm2::evm::AccountInfo;
     use reth_primitives_traits::account_key;
     use reth_provider::test_utils::{ExtendedAccount, MockEthProvider};
     use reth_storage_api::StateProvider;
     use reth_trie_common::bundle_state::{AccountStatus, BundleAccount, StorageSlot};
 
+    fn random_word() -> WordIndex {
+        WordIndex::from_be_bytes(FixedBytes::random().0)
+    }
+
     #[test]
     fn test_empty_storage_cached_state_provider() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
+        let storage_key = random_word();
         let account = ExtendedAccount::new(0, U256::ZERO);
 
         let provider = MockEthProvider::default();
@@ -1316,7 +1320,7 @@ mod tests {
     #[test]
     fn test_uncached_storage_cached_state_provider() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
+        let storage_key = random_word();
         let storage_value = U256::ONE;
         let account =
             ExtendedAccount::new(0, U256::ZERO).extend_storage(vec![(storage_key, storage_value)]);
@@ -1339,7 +1343,7 @@ mod tests {
     #[test]
     fn test_get_storage_populated() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
+        let storage_key = random_word();
         let storage_value = U256::ONE;
 
         let caches = ExecutionCache::new(1000);
@@ -1355,7 +1359,7 @@ mod tests {
     #[test]
     fn test_get_storage_empty() {
         let address = Address::random();
-        let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
+        let storage_key = random_word();
 
         let caches = ExecutionCache::new(1000);
         caches.insert_storage(account_key(&address), storage_key, None);
@@ -1408,7 +1412,7 @@ mod tests {
 
             let addr1 = Address::random();
             let addr2 = Address::random();
-            let storage_key = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
+            let storage_key = random_word();
             caches.insert_account(addr1, Some(Account::default()));
             caches.insert_account(addr2, Some(Account::default()));
             caches.insert_storage(account_key(&addr1), storage_key, Some(U256::from(42)));

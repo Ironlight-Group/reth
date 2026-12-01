@@ -7,7 +7,7 @@ use crate::{
     TrieWriter,
 };
 use alloy_primitives::{Address, B256, U256};
-use evm2::{bytecode::Bytecode, evm::AccountInfo};
+use evm2::{bytecode::Bytecode, evm::AccountInfo, word_index};
 use reth_chainspec::{ChainSpec, ChainSpecBuilder, MAINNET};
 use reth_db::{mdbx::DatabaseArguments, test_utils::TempDatabase, DatabaseEnv};
 use reth_errors::ProviderResult;
@@ -167,8 +167,7 @@ pub fn insert_genesis<N: ProviderNodeTypes<ChainSpec = ChainSpec>>(
             (
                 account_key(&addr),
                 storage.into_iter().map(|(key, value)| StorageEntry {
-                    key: WordIndex::try_from(U256::from_be_bytes(key.0))
-                        .expect("test genesis keys are word indexes"),
+                    key: word_index(&key.into()).expect("test genesis keys are word indexes"),
                     value: value.into(),
                 }),
             )

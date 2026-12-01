@@ -1,4 +1,4 @@
-use alloy_primitives::{bytes::BufMut, keccak256, B256};
+use alloy_primitives::{bytes::BufMut, B256};
 use itertools::Itertools;
 use reth_config::config::{EtlConfig, HashingConfig};
 use reth_db_api::{
@@ -9,7 +9,9 @@ use reth_db_api::{
     transaction::{DbTx, DbTxMut},
 };
 use reth_etl::Collector;
-use reth_primitives_traits::{AccountKey, HashedStorageEntry, WordIndex};
+use reth_primitives_traits::{
+    hashed_account_key, hashed_word_index, AccountKey, HashedStorageEntry, WordIndex,
+};
 use reth_provider::{DBProvider, HashingWriter, StatsReader, StorageReader};
 use reth_stages_api::{
     BlockRangeOutput, EntitiesCheckpoint, ExecInput, ExecOutput, Stage, StageCheckpoint,
@@ -127,14 +129,14 @@ where
                         let hashed_addr = match last {
                             Some((account, hashed)) if account == address => hashed,
                             _ => {
-                                let hashed = keccak256(address.to_be_bytes());
+                                let hashed = hashed_account_key(address);
                                 last = Some((address, hashed));
                                 hashed
                             }
                         };
                         let mut addr_key = Vec::with_capacity(64);
                         addr_key.put_slice(hashed_addr.as_slice());
-                        addr_key.put_slice(keccak256(slot.key.to_be_bytes()).as_slice());
+                        addr_key.put_slice(hashed_word_index(slot.key).as_slice());
                         let _ = tx.send((addr_key, CompactU256::from(slot.value)));
                     }
                 });
@@ -287,7 +289,7 @@ mod tests {
         stage_test_suite_ext, ExecuteStageTestRunner, StageTestRunner, TestRunnerError,
         TestStageDB, UnwindStageTestRunner,
     };
-    use alloy_primitives::U256;
+    use alloy_primitives::{keccak256, U256};
     use assert_matches::assert_matches;
     use rand::Rng;
     use reth_db_api::{
@@ -534,9 +536,9 @@ mod tests {
                     let mut expected = 0;
 
                     while let Some((address, entry)) = storage_cursor.next()? {
-                        let key = keccak256(entry.key.to_be_bytes());
+                        let key = hashed_word_index(entry.key);
                         let got = hashed_storage_cursor
-                            .seek_by_key_subkey(keccak256(address.to_be_bytes()), key)?;
+                            .seek_by_key_subkey(hashed_account_key(address), key)?;
                         assert_eq!(
                             got,
                             Some(HashedStorageEntry { key, value: entry.value }),
@@ -572,11 +574,9 @@ mod tests {
             tx.put::<tables::PlainStorageState>(bn_address.address(), entry)?;
 
             if hash {
-                let hashed_address = keccak256(bn_address.address().to_be_bytes());
-                let hashed_entry = HashedStorageEntry {
-                    key: keccak256(entry.key.to_be_bytes()),
-                    value: entry.value,
-                };
+                let hashed_address = hashed_account_key(bn_address.address());
+                let hashed_entry =
+                    HashedStorageEntry { key: hashed_word_index(entry.key), value: entry.value };
 
                 if let Some(e) = tx
                     .cursor_dup_write::<tables::HashedStorages>()?

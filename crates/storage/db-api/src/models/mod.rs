@@ -26,9 +26,9 @@ pub use integer_list::IntegerList;
 pub use metadata::*;
 pub use reth_db_models::{
     AccountBeforeTx, ClientVersion, StaticFileBlockWithdrawals, StorageBeforeTx,
-    StoredBlockBodyIndices, StoredBlockWithdrawals, ACCOUNT_KEY_LEN, ACCOUNT_WORD_LEN,
-    WORD_INDEX_LEN,
+    StoredBlockBodyIndices, StoredBlockWithdrawals,
 };
+pub use reth_primitives_traits::ACCOUNT_KEY_LEN;
 pub use sharded_key::ShardedKey;
 pub use snap::*;
 

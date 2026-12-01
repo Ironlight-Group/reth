@@ -679,14 +679,14 @@ ipnet = "2.11"
 # evm2 is patched through its pre-transfer URL, which redirects to alloy-rs/evm2, because Cargo
 # rejects a patch from the same source.
 [patch."https://github.com/alloy-rs/evm2"]
-evm2 = { git = "https://github.com/Ironlight-Group/evm2", rev = "27b21f85bf744dab0fe096c0db85ede1397ebead" }
-evm2-inspectors = { git = "https://github.com/Ironlight-Group/evm2", rev = "27b21f85bf744dab0fe096c0db85ede1397ebead" }
-evm2-jit = { git = "https://github.com/Ironlight-Group/evm2", rev = "27b21f85bf744dab0fe096c0db85ede1397ebead" }
+evm2 = { git = "https://github.com/Ironlight-Group/evm2", rev = "25f5b39cfb23d76f3a2822af9bb27b06e659782c" }
+evm2-inspectors = { git = "https://github.com/Ironlight-Group/evm2", rev = "25f5b39cfb23d76f3a2822af9bb27b06e659782c" }
+evm2-jit = { git = "https://github.com/Ironlight-Group/evm2", rev = "25f5b39cfb23d76f3a2822af9bb27b06e659782c" }
 
 [patch.crates-io]
 # reth-core
-reth-codecs = { git = "https://github.com/Ironlight-Group/reth-core", rev = "e3cdde2372c9587537fcc4f21f0a0d350a1dda92" }
-reth-codecs-derive = { git = "https://github.com/Ironlight-Group/reth-core", rev = "e3cdde2372c9587537fcc4f21f0a0d350a1dda92" }
-reth-primitives-traits = { git = "https://github.com/Ironlight-Group/reth-core", rev = "e3cdde2372c9587537fcc4f21f0a0d350a1dda92" }
-reth-rpc-traits = { git = "https://github.com/Ironlight-Group/reth-core", rev = "e3cdde2372c9587537fcc4f21f0a0d350a1dda92" }
-reth-zstd-compressors = { git = "https://github.com/Ironlight-Group/reth-core", rev = "e3cdde2372c9587537fcc4f21f0a0d350a1dda92" }
+reth-codecs = { git = "https://github.com/Ironlight-Group/reth-core", rev = "364036b01b674ac74865bee2eda9a2f00777cddf" }
+reth-codecs-derive = { git = "https://github.com/Ironlight-Group/reth-core", rev = "364036b01b674ac74865bee2eda9a2f00777cddf" }
+reth-primitives-traits = { git = "https://github.com/Ironlight-Group/reth-core", rev = "364036b01b674ac74865bee2eda9a2f00777cddf" }
+reth-rpc-traits = { git = "https://github.com/Ironlight-Group/reth-core", rev = "364036b01b674ac74865bee2eda9a2f00777cddf" }
+reth-zstd-compressors = { git = "https://github.com/Ironlight-Group/reth-core", rev = "364036b01b674ac74865bee2eda9a2f00777cddf" }

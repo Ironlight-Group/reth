@@ -21,7 +21,7 @@ pub use blocks::{StaticFileBlockWithdrawals, StoredBlockBodyIndices, StoredBlock
 
 /// Storage
 pub mod storage;
-pub use storage::{StorageBeforeTx, ACCOUNT_KEY_LEN, ACCOUNT_WORD_LEN, WORD_INDEX_LEN};
+pub use storage::StorageBeforeTx;
 
 /// Client Version
 pub mod client_version;

@@ -1259,7 +1259,7 @@ mod tests {
     use super::*;
     use alloy_consensus::constants::KECCAK_EMPTY;
     use alloy_primitives::{map::HashMap, Address, U256};
-    use evm2::evm::AccountInfo;
+    use evm2::{evm::AccountInfo, word_slot};
     use rand::Rng;
     use reth_chain_state::test_utils::TestBlockBuilder;
     use reth_chainspec::ChainSpec;
@@ -1644,7 +1644,7 @@ mod tests {
                 let storage: HashMap<B256, U256> = account
                     .storage
                     .iter()
-                    .map(|(key, value)| (B256::from(U256::from(*key)), value.present_value))
+                    .map(|(word, value)| (B256::from(word_slot(*word)), value.present_value))
                     .collect();
                 let entry = accumulated_state.entry(account.address).or_default();
                 entry.0 = reth_primitives_traits::Account::from(account.current.as_ref().unwrap());

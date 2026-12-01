@@ -11,7 +11,7 @@ use reth_db::{
     transaction::DbTxMut,
     BlockNumberList,
 };
-use reth_primitives_traits::{account_key, AccountKey, WordIndex};
+use reth_primitives_traits::{AccountKey, StorageKey, WordIndex};
 use reth_storage_errors::{db::DatabaseError, provider::ProviderError};
 use tracing::trace;
 
@@ -26,12 +26,13 @@ pub fn genesis_storage_key(
     address: &Address,
     key: &B256,
 ) -> ProviderResult<(AccountKey, WordIndex)> {
-    let word = WordIndex::try_from(U256::from_be_bytes(key.0)).map_err(|_| {
-        ProviderError::Database(DatabaseError::Other(format!(
-            "genesis storage key {key} of {address} is past the last storage word"
-        )))
-    })?;
-    Ok((account_key(address), word))
+    let storage_key =
+        StorageKey::from_slot(address, &U256::from_be_bytes(key.0)).map_err(|_| {
+            ProviderError::Database(DatabaseError::Other(format!(
+                "genesis storage key {key} of {address} is past the last storage word"
+            )))
+        })?;
+    Ok((storage_key.account(), storage_key.word()))
 }
 
 /// Inserts history indices for genesis accounts and storage.
@@ -164,4 +165,26 @@ where
     })?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn genesis_storage_key_keys_by_account_and_word() {
+        let address = Address::with_last_byte(9);
+        assert_eq!(genesis_storage_key(&address, &B256::with_last_byte(7)).unwrap(), (9, 7));
+    }
+
+    #[test]
+    fn genesis_storage_key_refuses_slots_past_the_last_word() {
+        let key = B256::from(U256::from(1u64 << 32));
+        let expected =
+            format!("genesis storage key {key} of {} is past the last storage word", Address::ZERO);
+        assert!(matches!(
+            genesis_storage_key(&Address::ZERO, &key),
+            Err(ProviderError::Database(DatabaseError::Other(message))) if message == expected
+        ));
+    }
 }

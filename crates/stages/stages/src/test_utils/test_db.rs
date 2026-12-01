@@ -19,8 +19,8 @@ use reth_db_api::{
 };
 use reth_ethereum_primitives::{Block, EthPrimitives, Receipt};
 use reth_primitives_traits::{
-    account_key, Account, AccountKey, HashedStorageEntry, SealedBlock, SealedHeader, StorageEntry,
-    WordIndex,
+    account_key, hashed_word_index, Account, AccountKey, HashedStorageEntry, SealedBlock,
+    SealedHeader, StorageEntry, WordIndex,
 };
 use reth_provider::{
     providers::{
@@ -427,7 +427,7 @@ impl TestStageDB {
                 // Insert into storage tables.
                 storage.into_iter().filter(|e| !e.value.is_zero()).try_for_each(|entry| {
                     let hashed_entry = HashedStorageEntry {
-                        key: keccak256(entry.key.to_be_bytes()),
+                        key: hashed_word_index(entry.key),
                         value: entry.value,
                     };
 

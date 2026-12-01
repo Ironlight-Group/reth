@@ -24,8 +24,8 @@ use reth_db_api::{
 use reth_etl::Collector;
 use reth_execution_errors::StateRootError;
 use reth_primitives_traits::{
-    account_key, Account, Bytecode, GotExpected, HashedStorageEntry, NodePrimitives, SealedHeader,
-    StorageEntry, ValueWithSubKey,
+    account_key, hashed_account_key, hashed_word_index, Account, Bytecode, GotExpected,
+    HashedStorageEntry, NodePrimitives, SealedHeader, StorageEntry, ValueWithSubKey,
 };
 use reth_provider::{
     errors::provider::ProviderResult, init::genesis_storage_key, providers::StaticFileWriter,
@@ -1123,8 +1123,8 @@ fn write_account_to_db<TX: DbTx + DbTxMut>(
             )?;
             replace_storage_slot(
                 &mut hashed_storage_cursor,
-                keccak256(owner.to_be_bytes()),
-                HashedStorageEntry { key: keccak256(word.to_be_bytes()), value: value_u256 },
+                hashed_account_key(owner),
+                HashedStorageEntry { key: hashed_word_index(word), value: value_u256 },
             )?;
 
             // storage changeset — sorted by (block, address), then by key via append_dup
@@ -1218,8 +1218,8 @@ where
 
             let previous_value = replace_storage_slot(
                 &mut hashed_storage_cursor,
-                keccak256(owner.to_be_bytes()),
-                HashedStorageEntry { key: keccak256(word.to_be_bytes()), value: value_u256 },
+                hashed_account_key(owner),
+                HashedStorageEntry { key: hashed_word_index(word), value: value_u256 },
             )?;
 
             storage_changeset_writer.append_storage_changeset_entry(
@@ -1420,6 +1420,7 @@ mod tests {
         HOLESKY_GENESIS_HASH, MAINNET_GENESIS_HASH, SEPOLIA_GENESIS_HASH,
     };
     use alloy_genesis::Genesis;
+    use evm2::{word_index, word_slot};
     use reth_chainspec::{Chain, ChainSpec, HOLESKY, MAINNET, SEPOLIA};
     use reth_db::DatabaseEnv;
     use reth_db_api::{
@@ -1646,7 +1647,7 @@ mod tests {
         let genesis_only = Address::with_last_byte(4);
         let slot = B256::with_last_byte;
         let val = B256::with_last_byte;
-        let word = |key: B256| WordIndex::try_from(U256::from_be_bytes(key.0)).unwrap();
+        let word = |key: B256| word_index(&key.into()).unwrap();
 
         let genesis_alloc = BTreeMap::from([
             (
@@ -1776,8 +1777,8 @@ mod tests {
                     .into_iter()
                     .map(|(key, value)| {
                         (
-                            keccak256(account_key(address).to_be_bytes()),
-                            HashedStorageEntry { key: keccak256(word(key).to_be_bytes()), value },
+                            hashed_account_key(account_key(address)),
+                            HashedStorageEntry { key: hashed_word_index(word(key)), value },
                         )
                     })
                     .collect::<Vec<_>>();
@@ -1785,7 +1786,7 @@ mod tests {
                 let actual = hashed_storage
                     .iter()
                     .filter(|(hashed_address, _)| {
-                        *hashed_address == keccak256(account_key(address).to_be_bytes())
+                        *hashed_address == hashed_account_key(account_key(address))
                     })
                     .copied()
                     .collect::<Vec<_>>();
@@ -2019,7 +2020,7 @@ mod tests {
                         address_with_storage,
                         GenesisAccount {
                             storage: Some(BTreeMap::from([(
-                                B256::from(U256::from(storage_key)),
+                                B256::from(word_slot(storage_key)),
                                 B256::random(),
                             )])),
                             ..Default::default()

@@ -872,7 +872,6 @@ where
             return;
         }
         let address = account_changes.address;
-        let mut hashed_address = None;
         let account_info = account_changes.account_info();
 
         if !account_info.changes_state_root(account_changes) {
@@ -883,15 +882,20 @@ where
         // non-empty, so the account will exist, and therefore we can pre-emptively send out storage
         // changes to start processing them before potentially hitting the db in the next step.
         if account_changes.has_storage_changes() {
-            let hashed_address = *hashed_address.get_or_insert_with(|| keccak256(address));
             let storage_map = reth_trie::HashedStorage::from_iter(
-                account_changes
-                    .storage_post_states()
-                    .map(|(slot, value)| (keccak256(slot.to_be_bytes::<32>()), value)),
+                account_changes.storage_post_states().filter_map(|(slot, value)| {
+                    // Execution writes no slot past the last word, so a verified list holds none.
+                    let key =
+                        reth_primitives_traits::StorageKey::from_slot(&address, &slot).ok()?;
+                    Some((reth_primitives_traits::hashed_word_index(key.word()), value))
+                }),
             );
 
             let mut hashed_state = reth_trie::HashedPostState::default();
-            hashed_state.storages.insert(hashed_address, storage_map);
+            let owner = reth_primitives_traits::account_key(&address);
+            hashed_state
+                .storages
+                .insert(reth_primitives_traits::hashed_account_key(owner), storage_map);
             hashed_update_stream.on_hashed_state_update(hashed_state);
         }
 
@@ -937,7 +941,7 @@ where
 
         let mut account = existing_account.unwrap_or_default();
         account.apply_bal_info(account_info);
-        let hashed_address = hashed_address.unwrap_or_else(|| keccak256(address));
+        let hashed_address = keccak256(address);
 
         // It is possible for the resulting account info to be empty. This can happen when, in the
         // same block:

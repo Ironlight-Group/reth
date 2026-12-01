@@ -476,7 +476,9 @@ mod tests {
     use alloy_primitives::{keccak256, U256};
     use assert_matches::assert_matches;
     use reth_db_api::cursor::{DbCursorRO, DbCursorRW, DbDupCursorRO};
-    use reth_primitives_traits::{HashedStorageEntry, SealedBlock};
+    use reth_primitives_traits::{
+        hashed_account_key, hashed_word_index, HashedStorageEntry, SealedBlock,
+    };
     use reth_provider::{providers::StaticFileWriter, StaticFileProviderFactory};
     use reth_stages_api::StageUnitCheckpoint;
     use reth_static_file_types::StaticFileSegment;
@@ -817,9 +819,9 @@ mod tests {
                             break
                         }
 
-                        tree.entry(keccak256(bn_address.address().to_be_bytes()))
+                        tree.entry(hashed_account_key(bn_address.address()))
                             .or_default()
-                            .insert(keccak256(entry.key.to_be_bytes()), entry.value);
+                            .insert(hashed_word_index(entry.key), entry.value);
                     }
                     for (hashed_address, storage) in tree {
                         for (hashed_slot, value) in storage {

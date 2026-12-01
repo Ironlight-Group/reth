@@ -14,12 +14,14 @@ use reth_db_api::{
     database_metrics::DatabaseMetrics,
     models::{
         sharded_key::NUM_OF_INDICES_IN_SHARD, storage_sharded_key::StorageShardedKey, ShardedKey,
-        StorageSettings, ACCOUNT_WORD_LEN,
+        StorageSettings,
     },
     table::{Compress, Decode, Decompress, Encode, Table},
     tables, BlockNumberList, DatabaseError,
 };
-use reth_primitives_traits::{AccountKey, BlockBody as _, FastInstant as Instant, WordIndex};
+use reth_primitives_traits::{
+    AccountKey, BlockBody as _, FastInstant as Instant, StorageKey, WordIndex,
+};
 use reth_prune_types::PruneMode;
 use reth_storage_errors::{
     db::{DatabaseErrorInfo, DatabaseWriteError, DatabaseWriteOperation, LogLevel},
@@ -2554,7 +2556,7 @@ impl<'a> RocksDBBatch<'a> {
 
         // StorageShardedKey layout: [address][storage_key][block]
         // The (address, storage_key) bytes are the prefix that identifies the pair
-        const PREFIX_LEN: usize = ACCOUNT_WORD_LEN;
+        const PREFIX_LEN: usize = StorageKey::ENCODED_LEN;
 
         let cf = self.provider.get_cf_handle::<tables::StoragesHistory>()?;
         let mut iter = self.provider.0.raw_iterator_cf(cf);

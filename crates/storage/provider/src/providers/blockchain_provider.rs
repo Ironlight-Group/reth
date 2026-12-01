@@ -1170,7 +1170,7 @@ mod tests {
     use alloy_consensus::constants::EMPTY_ROOT_HASH;
     use alloy_eips::{BlockHashOrNumber, BlockId, BlockNumHash, BlockNumberOrTag};
     use alloy_primitives::{keccak256, Address, BlockNumber, Bytes, TxNumber, B256, U256};
-    use evm2::evm::AccountInfo;
+    use evm2::{evm::AccountInfo, word_index};
     use itertools::Itertools;
     use rand::Rng;
     use reth_chain_state::{
@@ -1185,8 +1185,8 @@ mod tests {
         BlockExecutionOutput, BlockExecutionResult, Chain, DecodedEvmBal, ExecutionOutcome,
     };
     use reth_primitives_traits::{
-        account_key, Account, Block as _, RecoveredBlock, SealedBlock, SignerRecoverable,
-        StorageEntry, WordIndex,
+        account_key, hashed_account_key, hashed_word_index, Account, Block as _, RecoveredBlock,
+        SealedBlock, SignerRecoverable, StorageEntry, WordIndex,
     };
     use reth_stages_types::{StageCheckpoint, StageId};
     use reth_storage_api::{
@@ -1216,7 +1216,7 @@ mod tests {
 
     /// The word index of a slot given as a 32-byte big-endian key below 2^32.
     fn word_of(slot: B256) -> WordIndex {
-        WordIndex::from_be_bytes(slot[28..].try_into().unwrap())
+        word_index(&slot.into()).expect("test slots are word indexes")
     }
 
     #[test]
@@ -3459,7 +3459,7 @@ mod tests {
             .unwrap();
         assert_eq!(returned.end, RangeEnd::Exhausted);
         let mut expected: Vec<_> =
-            slots.iter().map(|entry| (keccak256(entry.key.to_be_bytes()), entry.value)).collect();
+            slots.iter().map(|entry| (hashed_word_index(entry.key), entry.value)).collect();
         expected.sort_by_key(|(hash, _)| *hash);
         assert_eq!(returned.items, expected);
 
@@ -3484,7 +3484,7 @@ mod tests {
 
         let (address, account) = random_account(1);
         let hashed_address = keccak256(address);
-        let hashed_slot = keccak256(1u32.to_be_bytes());
+        let hashed_slot = hashed_word_index(1u32);
         provider_rw.insert_account_for_hashing([(address, Some(account))])?;
         provider_rw.insert_storage_for_hashing([(
             account_key(&address),
@@ -3502,8 +3502,9 @@ mod tests {
         assert!(!account_proof.is_empty());
         assert_eq!(keccak256(&account_proof[0]), state_root);
 
-        let storage_root = state.storage_root_by_hash(hashed_address)?;
-        let storage_proof = state.storage_range_proof(hashed_address, &[hashed_slot])?;
+        let owner = hashed_account_key(account_key(&address));
+        let storage_root = state.storage_root_by_hash(owner)?;
+        let storage_proof = state.storage_range_proof(owner, &[hashed_slot])?;
         assert!(!storage_proof.is_empty());
         assert_eq!(keccak256(&storage_proof[0]), storage_root);
 
@@ -3716,8 +3717,8 @@ mod tests {
         let mut hashed_state = HashedPostState::default();
         hashed_state.accounts.insert(hashed_address, Some(account.clone()));
         hashed_state.storages.insert(
-            hashed_address,
-            HashedStorage::from_iter([(keccak256(slot_key.to_be_bytes()), value)]),
+            hashed_account_key(account_key(&address)),
+            HashedStorage::from_iter([(hashed_word_index(slot_key), value)]),
         );
 
         let storage = [(slot, (U256::ZERO, value))];
@@ -3870,7 +3871,7 @@ mod tests {
         let hashed_address = keccak256(address);
         let slot_key: WordIndex = 1;
         let slot = slot_key;
-        let hashed_slot = keccak256(slot_key.to_be_bytes());
+        let hashed_slot = hashed_word_index(slot_key);
         let value_a = U256::ONE;
 
         let factory = test_provider_factory_with_genesis()?;
@@ -3908,7 +3909,10 @@ mod tests {
 
         let mut state_b = HashedPostState::default();
         state_b.accounts.insert(hashed_address, Some(account_b.clone()));
-        state_b.storages.insert(hashed_address, HashedStorage::from_iter([(hashed_slot, value_b)]));
+        state_b.storages.insert(
+            hashed_account_key(account_key(&address)),
+            HashedStorage::from_iter([(hashed_slot, value_b)]),
+        );
 
         let state_b_root = factory.latest()?.state_root(state_b.clone())?;
         let mut later_block = random_block(

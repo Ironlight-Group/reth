@@ -7,7 +7,8 @@
 
 use crate::{common::SnapRecord, SnapSyncError};
 use alloy_eip7928::AccountChanges;
-use alloy_primitives::{keccak256, B256, U256};
+use alloy_primitives::{B256, U256};
+use reth_primitives_traits::{hashed_word_index, StorageKey};
 use reth_storage_api::{MetadataWriter, SnapAttemptId};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -158,9 +159,14 @@ impl StaleAccount {
         resolved
     }
 
-    // Hashed keys of the slots `changes` writes.
+    // Hashed keys of the words `changes` writes.
     fn slots_of(changes: &AccountChanges) -> impl Iterator<Item = B256> + '_ {
-        changes.storage_post_states().map(|(slot, _)| keccak256(B256::from(slot)))
+        let address = changes.address();
+        changes.storage_post_states().filter_map(move |(slot, _)| {
+            // Execution writes no slot past the last word, so a verified list holds none.
+            let key = StorageKey::from_slot(&address, &slot).ok()?;
+            Some(hashed_word_index(key.word()))
+        })
     }
 
     // Marks every account-level field stale.
@@ -212,7 +218,7 @@ impl StoredRepairs {
 mod tests {
     use super::*;
     use alloy_eip7928::{BalanceChange, BlockAccessIndex, NonceChange, SlotChanges, StorageChange};
-    use alloy_primitives::Address;
+    use alloy_primitives::{keccak256, Address};
 
     const ACCOUNT: Address = Address::repeat_byte(0xaa);
 
@@ -270,7 +276,7 @@ mod tests {
         repairs.resolve_changes(hashed(), &slots(&[1]));
 
         let remaining: Vec<_> = repairs.slots(hashed()).collect();
-        assert_eq!(remaining, [keccak256(B256::with_last_byte(2))]);
+        assert_eq!(remaining, [hashed_word_index(2)]);
     }
 
     #[test]

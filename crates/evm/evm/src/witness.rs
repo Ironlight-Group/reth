@@ -1,9 +1,11 @@
 use alloc::vec::Vec;
-use alloy_primitives::{keccak256, Bytes, B256, U256};
+use alloy_primitives::{keccak256, Bytes};
 use alloy_rpc_types_debug::ExecutionWitness;
 use evm2::evm::CacheDB;
 use reth_execution_types::BundleSource;
-use reth_primitives_traits::{account_key, Account as PrimitiveAccount};
+use reth_primitives_traits::{
+    account_key, hashed_account_key, hashed_word_index, Account as PrimitiveAccount,
+};
 use reth_storage_api::{
     AccountReader, HashedPostStateProvider, HeaderProvider, StateProofProvider,
 };
@@ -154,12 +156,13 @@ impl<'a, DB> ExecutionWitnessRecord<'a, DB> {
             // Absent accounts are still proof targets, so the witness needs their preimages.
             keys.push(address.to_vec().into());
 
-            if let Some(storage) = self.state.cache.storage.get(&account_key(address)) {
-                let hashed_storage = hashed_state.storages.entry(hashed_address).or_default();
-                for (slot, value) in &storage.slots {
-                    let slot = B256::from(U256::from(*slot));
-                    hashed_storage.storage.insert(keccak256(slot), *value);
-                    keys.push(slot.into());
+            let owner = account_key(address);
+            if let Some(storage) = self.state.cache.storage.get(&owner) {
+                let hashed_storage =
+                    hashed_state.storages.entry(hashed_account_key(owner)).or_default();
+                for (word, value) in &storage.slots {
+                    hashed_storage.storage.insert(hashed_word_index(*word), *value);
+                    keys.push(Bytes::copy_from_slice(&word.to_be_bytes()));
                 }
             }
         }
@@ -170,7 +173,7 @@ impl<'a, DB> ExecutionWitnessRecord<'a, DB> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{Address, U256};
+    use alloy_primitives::{Address, B256, U256};
     use evm2::evm::{AccountInfo, EmptyDB};
     use reth_trie_common::HashedStorage;
 
@@ -185,7 +188,9 @@ mod tests {
 
         let (hashed_state, keys) = ExecutionWitnessRecord::new(&state).hashed_post_state();
         assert_eq!(hashed_state.accounts[&hashed_address], None);
-        assert!(hashed_state.storages[&hashed_address].storage.is_empty());
+        assert!(hashed_state.storages[&hashed_account_key(account_key(&address))]
+            .storage
+            .is_empty());
         assert_eq!(keys, vec![Bytes::copy_from_slice(address.as_slice())]);
     }
 
@@ -211,18 +216,17 @@ mod tests {
     #[test]
     fn additional_state_is_merged_with_executed_state() {
         let address = Address::with_last_byte(1);
-        let hashed_address = keccak256(address);
-        let slot = U256::from(1);
+        let hashed_owner = hashed_account_key(account_key(&address));
         let additional_slot = B256::with_last_byte(2);
 
         let mut state = CacheDB::<EmptyDB>::default();
         state.insert_account_info(&address, AccountInfo::default());
-        state.insert_account_storage(&address, &slot, &U256::from(2));
+        state.insert_account_storage(&address, &U256::from(1), &U256::from(2));
 
         let additional_state = HashedPostState::default().with_storages([(
-            hashed_address,
+            hashed_owner,
             HashedStorage::from_iter([
-                (keccak256(B256::from(slot)), U256::from(1)),
+                (hashed_word_index(1), U256::from(1)),
                 (additional_slot, U256::from(3)),
             ]),
         )]);
@@ -230,8 +234,8 @@ mod tests {
         let (hashed_state, _) = ExecutionWitnessRecord::new(&state)
             .with_additional_state(additional_state)
             .hashed_post_state();
-        let storage = &hashed_state.storages[&hashed_address].storage;
-        assert_eq!(storage[&keccak256(B256::from(slot))], U256::from(2));
+        let storage = &hashed_state.storages[&hashed_owner].storage;
+        assert_eq!(storage[&hashed_word_index(1)], U256::from(2));
         assert_eq!(storage[&additional_slot], U256::from(3));
     }
 }

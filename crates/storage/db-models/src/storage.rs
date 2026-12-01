@@ -1,14 +1,5 @@
 use alloy_primitives::U256;
-use reth_primitives_traits::{AccountKey, ValueWithSubKey, WordIndex};
-
-/// Encoded width of an [`AccountKey`].
-pub const ACCOUNT_KEY_LEN: usize = size_of::<AccountKey>();
-
-/// Encoded width of a [`WordIndex`].
-pub const WORD_INDEX_LEN: usize = size_of::<WordIndex>();
-
-/// Encoded width of an [`AccountKey`] followed by a [`WordIndex`].
-pub const ACCOUNT_WORD_LEN: usize = ACCOUNT_KEY_LEN + WORD_INDEX_LEN;
+use reth_primitives_traits::{AccountKey, StorageKey, ValueWithSubKey, WordIndex};
 
 /// Storage entry as it is saved in the static files.
 ///
@@ -43,17 +34,15 @@ impl reth_codecs::Compact for StorageBeforeTx {
     where
         B: bytes::BufMut + AsMut<[u8]>,
     {
-        buf.put_slice(&self.address.to_be_bytes());
-        buf.put_slice(&self.key.to_be_bytes());
-        self.value.to_compact(buf) + ACCOUNT_WORD_LEN
+        buf.put_slice(&StorageKey::new(self.address, self.key).to_be_bytes());
+        self.value.to_compact(buf) + StorageKey::ENCODED_LEN
     }
 
     fn from_compact(buf: &[u8], len: usize) -> (Self, &[u8]) {
-        let (address, rest) = buf.split_first_chunk().expect("an entry starts with its account");
-        let (key, rest) = rest.split_first_chunk().expect("a word index follows the account");
-        let (address, key) = (AccountKey::from_be_bytes(*address), WordIndex::from_be_bytes(*key));
-        let (value, out) = U256::from_compact(rest, len - ACCOUNT_WORD_LEN);
-        (Self { address, key, value }, out)
+        let (key, rest) = buf.split_first_chunk().expect("an entry starts with its storage key");
+        let key = StorageKey::from_be_bytes(*key);
+        let (value, out) = U256::from_compact(rest, len - StorageKey::ENCODED_LEN);
+        (Self { address: key.account(), key: key.word(), value }, out)
     }
 }
 

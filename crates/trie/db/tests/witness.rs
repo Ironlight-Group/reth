@@ -9,7 +9,9 @@ use alloy_primitives::{
 use alloy_rlp::EMPTY_STRING_CODE;
 use reth_db::{cursor::DbCursorRW, tables};
 use reth_db_api::transaction::DbTxMut;
-use reth_primitives_traits::{account_key, Account, HashedStorageEntry, StorageEntry, WordIndex};
+use reth_primitives_traits::{
+    account_key, hashed_word_index, Account, HashedStorageEntry, StorageEntry, WordIndex,
+};
 use reth_provider::{test_utils::create_test_provider_factory, HashingWriter};
 use reth_storage_api::StorageSettingsCache;
 use reth_trie::{
@@ -124,7 +126,7 @@ fn includes_nodes_for_destroyed_storage_nodes() {
     let address = Address::random();
     let hashed_address = keccak256(address);
     let slot = WordIndex::from_be_bytes(B256::random()[..4].try_into().unwrap());
-    let hashed_slot = keccak256(slot.to_be_bytes());
+    let hashed_slot = hashed_word_index(slot);
 
     // Insert account and slot into database
     provider.insert_account_for_hashing([(address, Some(Account::default()))]).unwrap();

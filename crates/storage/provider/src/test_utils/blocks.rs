@@ -9,7 +9,7 @@ use alloy_primitives::{
 use alloy_consensus::Header;
 use alloy_eips::eip4895::{Withdrawal, Withdrawals};
 use alloy_primitives::Signature;
-use evm2::evm::AccountInfo;
+use evm2::{evm::AccountInfo, word_slot};
 use reth_db_api::{database::Database, models::StoredBlockBodyIndices, tables};
 use reth_ethereum_primitives::{BlockBody, Receipt, Transaction, TransactionSigned, TxType};
 use reth_node_types::NodeTypes;
@@ -181,7 +181,7 @@ fn bundle_state_root(execution_outcome: &ExecutionOutcome) -> B256 {
                             .into_iter()
                             .flatten()
                             .filter(|(_, value)| !value.present_value.is_zero())
-                            .map(|(slot, value)| (U256::from(*slot).into(), value.present_value)),
+                            .map(|(word, value)| (word_slot(*word).into(), value.present_value)),
                     )),
                 )
             })

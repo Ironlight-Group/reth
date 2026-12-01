@@ -10,7 +10,7 @@ use reth_ethereum_primitives::EthPrimitives;
 use reth_metrics::Metrics;
 use reth_primitives_traits::{
     dashmap::{self, DashMap},
-    Account, AccountKey, NodePrimitives, WordIndex,
+    hashed_account_key, hashed_word_index, Account, AccountKey, NodePrimitives, WordIndex,
 };
 use reth_prune_types::PruneSegment;
 use reth_storage_api::{
@@ -921,8 +921,8 @@ where
         zero_if_missing: bool,
     ) -> ProviderResult<Option<alloy_primitives::StorageValue>> {
         if self.provider().cached_storage_settings().use_hashed_state() {
-            let hashed_address = alloy_primitives::keccak256(address.to_be_bytes());
-            let hashed_slot = alloy_primitives::keccak256(storage_key.to_be_bytes());
+            let hashed_address = hashed_account_key(address);
+            let hashed_slot = hashed_word_index(storage_key);
             let mut cursor = self.provider().tx().cursor_dup_read::<tables::HashedStorages>()?;
             let value = cursor
                 .seek_by_key_subkey(hashed_address, hashed_slot)?

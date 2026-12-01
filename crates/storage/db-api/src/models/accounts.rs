@@ -1,13 +1,13 @@
 //! Account related models and types.
 
-use super::{sharded_key::BLOCK_NUMBER_SIZE, ACCOUNT_KEY_LEN, ACCOUNT_WORD_LEN, WORD_INDEX_LEN};
+use super::sharded_key::BLOCK_NUMBER_SIZE;
 use crate::{
     impl_fixed_arbitrary,
     table::{Decode, Encode},
     DatabaseError,
 };
 use alloy_primitives::BlockNumber;
-use reth_primitives_traits::{AccountKey, WordIndex};
+use reth_primitives_traits::{AccountKey, StorageKey, WordIndex, ACCOUNT_KEY_LEN, WORD_INDEX_LEN};
 use serde::{Deserialize, Serialize};
 use std::ops::{Bound, Range, RangeBounds, RangeInclusive};
 
@@ -130,31 +130,24 @@ impl<R: RangeBounds<BlockNumber>> From<R> for BlockNumberAddressRange {
 pub struct AddressStorageKey(pub (AccountKey, WordIndex));
 
 impl Encode for AddressStorageKey {
-    type Encoded = [u8; ACCOUNT_WORD_LEN];
+    type Encoded = [u8; StorageKey::ENCODED_LEN];
 
     fn encode(self) -> Self::Encoded {
-        let address = self.0 .0;
-        let storage_key = self.0 .1;
-
-        let mut buf = [0u8; ACCOUNT_WORD_LEN];
-
-        buf[..ACCOUNT_KEY_LEN].copy_from_slice(&address.encode());
-        buf[ACCOUNT_KEY_LEN..].copy_from_slice(&storage_key.encode());
-        buf
+        let (address, storage_key) = self.0;
+        StorageKey::new(address, storage_key).to_be_bytes()
     }
 }
 
 impl Decode for AddressStorageKey {
     fn decode(value: &[u8]) -> Result<Self, DatabaseError> {
-        let address = AccountKey::decode(&value[..ACCOUNT_KEY_LEN])?;
-        let storage_key = WordIndex::decode(&value[ACCOUNT_KEY_LEN..])?;
-        Ok(Self((address, storage_key)))
+        let key = StorageKey::from_be_bytes(value.try_into().map_err(|_| DatabaseError::Decode)?);
+        Ok(Self((key.account(), key.word())))
     }
 }
 
 impl_fixed_arbitrary!(
     (BlockNumberAddress, BLOCK_NUMBER_ADDRESS_LEN),
-    (AddressStorageKey, ACCOUNT_WORD_LEN)
+    (AddressStorageKey, StorageKey::ENCODED_LEN)
 );
 
 #[cfg(test)]
@@ -193,12 +186,10 @@ mod tests {
         let account: AccountKey = 0xba5e_0001;
         let key = AddressStorageKey((account, storage_key));
 
-        let mut bytes = [0u8; ACCOUNT_WORD_LEN];
-        bytes[..ACCOUNT_KEY_LEN].copy_from_slice(&account.to_be_bytes());
-        bytes[ACCOUNT_KEY_LEN..].copy_from_slice(&storage_key.to_be_bytes());
+        let bytes = [account.to_be_bytes(), storage_key.to_be_bytes()].concat();
 
         let encoded = Encode::encode(key);
-        assert_eq!(encoded, bytes);
+        assert_eq!(encoded[..], bytes);
 
         let decoded: AddressStorageKey = Decode::decode(&encoded).unwrap();
         assert_eq!(decoded, key);
@@ -206,7 +197,7 @@ mod tests {
 
     #[test]
     fn test_address_storage_key_rand() {
-        let mut bytes = [0u8; ACCOUNT_WORD_LEN];
+        let mut bytes = [0u8; StorageKey::ENCODED_LEN];
         rng().fill(bytes.as_mut_slice());
         let key = AddressStorageKey::arbitrary(&mut Unstructured::new(&bytes)).unwrap();
         assert_eq!(bytes, Encode::encode(key));

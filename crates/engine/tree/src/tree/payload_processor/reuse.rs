@@ -35,8 +35,8 @@ use evm2::{
     },
     interpreter::{op, InstrStop, Interpreter, Message, MessageKind, MessageResult},
     utils::WordExt,
-    word_index, AccountKey, EvmFeatures, EvmTypes, Inspector, InspectorConfig, OpcodeSet,
-    StorageKey, TxResultWithState, Version, WordIndex,
+    AccountKey, EvmFeatures, EvmTypes, Inspector, InspectorConfig, OpcodeSet, StorageKey,
+    TxResultWithState, Version, WordIndex,
 };
 use parking_lot::{Mutex, RwLock};
 use std::{
@@ -612,9 +612,7 @@ impl PredictedState {
                 publish.then(|| account.current.map(without_code)),
             );
             // Storage carries no status, so creation and destruction predict no words.
-            for (slot, value) in account.storage.changed_slots() {
-                let word = word_index(slot)
-                    .expect("the state overlay refuses slots past the last storage word");
+            for (word, value) in account.storage.changed_words() {
                 write(
                     &mut self.storage.entry(StorageKey::new(storage_account, word)).or_default(),
                     index,

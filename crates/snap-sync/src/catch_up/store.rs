@@ -206,7 +206,7 @@ impl<T: MetadataProvider> SnapCatchUpStore for T {
                 // persisted ahead of it may predate the change, so they follow the list.
                 DownloadedAccount::Unknown => {
                     if storage.has_slots(hashed_address) && account_changes.has_storage_changes() {
-                        update.insert_storage(hashed_address, account_changes);
+                        update.insert_storage(account_changes);
                     }
                     update.unresolved.push(hashed_address);
                     continue
@@ -221,7 +221,7 @@ impl<T: MetadataProvider> SnapCatchUpStore for T {
             // Execution removes accounts a block leaves empty, see EIP-161.
             update.state.accounts.insert(hashed_address, (!account.is_empty()).then_some(account));
             if account_changes.has_storage_changes() {
-                update.insert_storage(hashed_address, account_changes);
+                update.insert_storage(account_changes);
             }
             if let Some((code_hash, code)) = account_info
                 .code_hash
@@ -314,7 +314,7 @@ mod tests {
         BalanceChange, BlockAccessIndex, CodeChange, NonceChange, SlotChanges, StorageChange,
     };
     use alloy_primitives::{bytes, keccak256, map::B256Map, Address, Bytes, U256};
-    use reth_primitives_traits::Account;
+    use reth_primitives_traits::{hashed_word_index, Account};
     use reth_provider::{
         test_utils::{insert_headers, MockNodeTypesWithDB},
         DatabaseProviderFactory, ProviderFactory,
@@ -328,7 +328,7 @@ mod tests {
     const SLOT: U256 = U256::from_limbs([1, 0, 0, 0]);
 
     fn hashed_slot() -> B256 {
-        keccak256(B256::from(SLOT))
+        hashed_word_index(SLOT.to())
     }
 
     fn code() -> Bytes {

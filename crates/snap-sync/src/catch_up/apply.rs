@@ -5,8 +5,10 @@
 //! final value of every field it changes, so untouched fields come from the downloaded account.
 
 use alloy_eip7928::AccountChanges;
-use alloy_primitives::{keccak256, map::B256Map, Bytes, B256};
-use reth_primitives_traits::Account;
+use alloy_primitives::{map::B256Map, Bytes, B256};
+use reth_primitives_traits::{
+    account_key, hashed_account_key, hashed_word_index, Account, StorageKey,
+};
 use reth_trie_common::{HashedPostState, HashedStorage};
 
 /// Changes one block access list makes to the downloaded state.
@@ -42,12 +44,16 @@ impl BalStateUpdate {
         (self.state, self.bytecodes, self.unresolved)
     }
 
-    // Records the final values of the slots `changes` writes for `hashed_address`.
-    pub(super) fn insert_storage(&mut self, hashed_address: B256, changes: &AccountChanges) {
-        let storage = HashedStorage::from_iter(
-            changes.storage_post_states().map(|(slot, value)| (keccak256(B256::from(slot)), value)),
-        );
-        self.state.storages.insert(hashed_address, storage);
+    // Records the final values of the words `changes` writes.
+    pub(super) fn insert_storage(&mut self, changes: &AccountChanges) {
+        let address = changes.address();
+        let storage =
+            HashedStorage::from_iter(changes.storage_post_states().filter_map(|(slot, value)| {
+                // Execution writes no slot past the last word, so a verified list holds none.
+                let key = StorageKey::from_slot(&address, &slot).ok()?;
+                Some((hashed_word_index(key.word()), value))
+            }));
+        self.state.storages.insert(hashed_account_key(account_key(&address)), storage);
     }
 }
 
@@ -91,7 +97,7 @@ mod tests {
     use reth_ethereum_primitives::{Block, BlockBody, Transaction, TransactionSigned};
     use reth_evm::{execute::BlockExecutor, ConfigureEvm};
     use reth_evm_ethereum::EthEvmConfig;
-    use reth_primitives_traits::{Block as _, Recovered, RecoveredBlock};
+    use reth_primitives_traits::{Block as _, Recovered, RecoveredBlock, WordIndex};
     use reth_storage_api::DatabaseProviderFactory;
     use reth_trie_common::{HashedStorage, KeccakKeyHasher};
     use std::{collections::BTreeMap, sync::Arc};
@@ -182,13 +188,13 @@ mod tests {
         let hashed_address = keccak256(ACCOUNT);
         assert_eq!(update.state.accounts[&hashed_address].as_ref().unwrap().bytecode_hash, None);
         assert_eq!(
-            update.state.storages[&hashed_address],
-            HashedStorage::from_iter([(keccak256(B256::with_last_byte(1)), U256::ZERO)])
+            update.state.storages[&hashed_account_key(account_key(&ACCOUNT))],
+            HashedStorage::from_iter([(hashed_word_index(1), U256::ZERO)])
         );
         assert!(update.bytecodes.is_empty());
     }
 
-    // Final state as a flat map: accounts, and non-zero slots by hashed address and slot.
+    // Final state as a flat map: accounts, and non-zero words by hashed owner and word.
     type FlatState = (BTreeMap<B256, Account>, BTreeMap<(B256, B256), U256>);
 
     fn flatten(db: &InMemoryDB) -> FlatState {
@@ -197,13 +203,13 @@ mod tests {
             let Some(info) = info else { continue };
             let hashed_address = keccak256(address);
             state.0.insert(hashed_address, Account::from(info));
-            if let Some(storage) =
-                db.cache.storage.get(&reth_primitives_traits::account_key(address))
-            {
-                for (slot, value) in &storage.slots {
+            let owner = account_key(address);
+            if let Some(storage) = db.cache.storage.get(&owner) {
+                for (word, value) in &storage.slots {
                     if !value.is_zero() {
-                        let slot = B256::from(alloy_primitives::U256::from(*slot));
-                        state.1.insert((hashed_address, keccak256(slot)), *value);
+                        state
+                            .1
+                            .insert((hashed_account_key(owner), hashed_word_index(*word)), *value);
                     }
                 }
             }
@@ -227,9 +233,9 @@ mod tests {
                 Some(account) => {
                     state.0.insert(*hashed_address, account.clone());
                 }
+                // Storage carries no account status, so a deleted account keeps its words.
                 None => {
                     state.0.remove(hashed_address);
-                    state.1.retain(|(address, _), _| address != hashed_address);
                 }
             }
         }
@@ -356,13 +362,14 @@ mod tests {
         assert_eq!(post, fold(pre, &executed));
 
         // The block did what the cases need.
-        let slot = |address: Address, slot: u64| {
-            post.1.get(&(keccak256(address), keccak256(B256::from(U256::from(slot)))))
+        let slot = |address: Address, word: WordIndex| {
+            post.1.get(&(hashed_account_key(account_key(&address)), hashed_word_index(word)))
         };
         assert_eq!((slot(contract, 1), slot(contract, 4)), (None, Some(&U256::from(2))));
         assert!(!post.0.contains_key(&keccak256(SENDER.create(4))));
         assert_eq!(post.0[&keccak256(beneficiary)].balance, U256::from(100 + 1_000_000_000u64));
-        assert!(post.1.keys().any(|(address, _)| *address == keccak256(BEACON_ROOTS_ADDRESS)));
+        let beacon_roots = hashed_account_key(account_key(&BEACON_ROOTS_ADDRESS));
+        assert!(post.1.keys().any(|(owner, _)| *owner == beacon_roots));
         assert_eq!(
             update.bytecodes,
             B256Map::from_iter([(keccak256([0xfe]), Bytes::from_static(&[0xfe]))])

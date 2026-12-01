@@ -651,7 +651,8 @@ mod tests {
         transaction::DbTxMut,
     };
     use reth_primitives_traits::{
-        account_key, Account, HashedStorageEntry, StorageEntry, WordIndex,
+        account_key, hashed_account_key, hashed_word_index, Account, HashedStorageEntry,
+        StorageEntry, WordIndex,
     };
     use reth_provider::{
         test_utils::create_test_provider_factory, BlockWriter, StaticFileProviderFactory,
@@ -1025,7 +1026,7 @@ mod tests {
         let provider = factory.provider_rw().unwrap();
         provider.save_stage_checkpoint(StageId::Finish, StageCheckpoint::new(2)).unwrap();
         let address = Address::with_last_byte(1);
-        let hashed_address = keccak256(account_key(&address).to_be_bytes());
+        let hashed_address = hashed_account_key(account_key(&address));
         provider
             .tx_ref()
             .put::<tables::AccountChangeSets>(1, AccountBeforeTx { address, info: None })
@@ -1182,7 +1183,7 @@ mod tests {
         let provider = factory.provider_rw().unwrap();
         let address = Address::with_last_byte(1);
         let hashed_address = keccak256(address);
-        let hashed_id = keccak256(account_key(&address).to_be_bytes());
+        let hashed_id = hashed_account_key(account_key(&address));
         let slot1: WordIndex = 1;
         let slot2: WordIndex = 2;
         let account1 = test_account(10);
@@ -1194,14 +1195,14 @@ mod tests {
             .tx_ref()
             .put::<tables::HashedStorages>(
                 hashed_id,
-                HashedStorageEntry { key: keccak256(slot1.to_be_bytes()), value: U256::from(25) },
+                HashedStorageEntry { key: hashed_word_index(slot1), value: U256::from(25) },
             )
             .unwrap();
         provider
             .tx_ref()
             .put::<tables::HashedStorages>(
                 hashed_id,
-                HashedStorageEntry { key: keccak256(slot2.to_be_bytes()), value: U256::from(20) },
+                HashedStorageEntry { key: hashed_word_index(slot2), value: U256::from(20) },
             )
             .unwrap();
 

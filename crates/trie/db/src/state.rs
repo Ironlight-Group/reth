@@ -5,7 +5,7 @@ use reth_db_api::{
     transaction::DbTx,
 };
 use reth_execution_errors::StateRootError;
-use reth_primitives_traits::AccountKey;
+use reth_primitives_traits::{hashed_account_key, hashed_word_index, AccountKey};
 use reth_storage_api::{ChangeSetReader, DBProvider, StorageChangeSetReader, StorageSettingsCache};
 use reth_storage_errors::provider::ProviderError;
 use reth_trie::{
@@ -318,7 +318,7 @@ impl DatabaseHashedPostState for HashedPostStateSorted {
                     let hashed_address = match last_address {
                         Some((last, hashed)) if last == address => hashed,
                         _ => {
-                            let hashed = keccak256(address.to_be_bytes());
+                            let hashed = hashed_account_key(address);
                             last_address = Some((address, hashed));
                             hashed
                         }
@@ -326,7 +326,7 @@ impl DatabaseHashedPostState for HashedPostStateSorted {
                     storages
                         .entry(hashed_address)
                         .or_default()
-                        .push((keccak256(storage.key.to_be_bytes()), storage.value));
+                        .push((hashed_word_index(storage.key), storage.value));
                 }
             }
         }
@@ -560,8 +560,8 @@ mod tests {
 
         let plain_slot1: WordIndex = 11;
         let plain_slot2: WordIndex = 22;
-        let hashed_slot1 = keccak256(plain_slot1.to_be_bytes());
-        let hashed_slot2 = keccak256(plain_slot2.to_be_bytes());
+        let hashed_slot1 = hashed_word_index(plain_slot1);
+        let hashed_slot2 = hashed_word_index(plain_slot2);
 
         {
             let sf = factory.static_file_provider();
@@ -641,7 +641,7 @@ mod tests {
 
         let storage = sorted
             .storages
-            .get(&keccak256(account_key(&address1).to_be_bytes()))
+            .get(&hashed_account_key(account_key(&address1)))
             .expect("storage for address1");
         assert_eq!(storage.storage_slots.len(), 2);
 
@@ -733,12 +733,12 @@ mod tests {
 
         assert!(sorted.accounts.windows(2).all(|w| w[0].0 <= w[1].0));
 
-        let expected_hashed_slot1 = keccak256(plain_slot1.to_be_bytes());
-        let expected_hashed_slot2 = keccak256(plain_slot2.to_be_bytes());
+        let expected_hashed_slot1 = hashed_word_index(plain_slot1);
+        let expected_hashed_slot2 = hashed_word_index(plain_slot2);
 
         let storage1 = sorted
             .storages
-            .get(&keccak256(account_key(&address1).to_be_bytes()))
+            .get(&hashed_account_key(account_key(&address1)))
             .expect("storage for address1");
         assert_eq!(storage1.storage_slots.len(), 2);
         assert!(storage1
@@ -753,7 +753,7 @@ mod tests {
 
         let storage2 = sorted
             .storages
-            .get(&keccak256(account_key(&address2).to_be_bytes()))
+            .get(&hashed_account_key(account_key(&address2)))
             .expect("storage for address2");
         assert_eq!(storage2.storage_slots.len(), 1);
         assert_eq!(storage2.storage_slots[0].0, expected_hashed_slot1);

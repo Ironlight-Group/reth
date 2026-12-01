@@ -11,7 +11,7 @@ use alloy_primitives::{
     Address, B256, U256,
 };
 use itertools::Itertools;
-use reth_primitives_traits::Account;
+use reth_primitives_traits::{hashed_account_key, hashed_word_index, Account};
 
 #[cfg(feature = "rayon")]
 use rayon::prelude::{FromParallelIterator, IntoParallelIterator, ParallelIterator};
@@ -56,11 +56,9 @@ impl HashedPostState {
                 continue
             }
             let hashed_storage = HashedStorage::from_iter(
-                words
-                    .iter()
-                    .map(|(word, value)| (keccak256(word.to_be_bytes()), value.present_value)),
+                words.iter().map(|(word, value)| (hashed_word_index(*word), value.present_value)),
             );
-            hashed_state.storages.insert(KH::hash_key(account.to_be_bytes()), hashed_storage);
+            hashed_state.storages.insert(hashed_account_key(*account), hashed_storage);
         }
         hashed_state
     }
@@ -834,6 +832,7 @@ mod tests {
     };
     use alloy_primitives::Bytes;
     use evm2::{bytecode::Bytecode, evm::AccountInfo};
+    use reth_primitives_traits::account_key;
 
     #[test]
     fn test_hashed_post_state_from_bundle_state() {
@@ -850,11 +849,14 @@ mod tests {
         };
 
         let mut words = StorageWithOriginalValues::default();
-        words.insert(U256::ONE, StorageSlot { present_value: U256::from(4), ..Default::default() });
+        words.insert(1, StorageSlot { present_value: U256::from(4), ..Default::default() });
 
         // An account that holds storage and no account change.
         let storage_only = Address::random();
-        let storage = BundleStorage::from_iter([(address, words.clone()), (storage_only, words)]);
+        let storage = BundleStorage::from_iter([
+            (account_key(&address), words.clone()),
+            (account_key(&storage_only), words),
+        ]);
 
         let account = BundleAccount {
             status: AccountStatus::Changed,
@@ -871,10 +873,10 @@ mod tests {
         // Validate the hashed post state.
         assert_eq!(hashed_state.accounts.len(), 1);
         assert_eq!(hashed_state.storages.len(), 2);
-        let hashed_slot = keccak256(B256::with_last_byte(1));
         for account in [address, storage_only] {
             assert_eq!(
-                hashed_state.storages[&keccak256(account)].storage[&hashed_slot],
+                hashed_state.storages[&hashed_account_key(account_key(&account))].storage
+                    [&hashed_word_index(1)],
                 U256::from(4)
             );
         }

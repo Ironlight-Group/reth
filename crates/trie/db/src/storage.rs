@@ -2,7 +2,7 @@ use crate::{DatabaseHashedCursorFactory, DatabaseTrieCursorFactory, TrieTableAda
 use alloy_primitives::{keccak256, map::hash_map, Address, BlockNumber, B256};
 use reth_db_api::{models::BlockNumberAddress, transaction::DbTx};
 use reth_execution_errors::StorageRootError;
-use reth_primitives_traits::account_key;
+use reth_primitives_traits::{account_key, hashed_word_index};
 use reth_storage_api::{BlockNumReader, StorageChangeSetReader};
 use reth_storage_errors::provider::ProviderResult;
 use reth_trie::{
@@ -49,7 +49,7 @@ where
         provider.storage_changesets_range(from..=tip)?
     {
         if storage_address == account_key(&address) {
-            let hashed_slot = keccak256(storage_change.key.to_be_bytes());
+            let hashed_slot = hashed_word_index(storage_change.key);
             if let hash_map::Entry::Vacant(entry) = storage.storage.entry(hashed_slot) {
                 entry.insert(storage_change.value);
             }
@@ -193,8 +193,8 @@ mod tests {
 
         let result = hashed_storage_from_reverts_with_provider(&*provider, address, 1).unwrap();
 
-        let hashed_slot1 = keccak256(slot1.to_be_bytes());
-        let hashed_slot2 = keccak256(slot2.to_be_bytes());
+        let hashed_slot1 = hashed_word_index(slot1);
+        let hashed_slot2 = hashed_word_index(slot2);
 
         assert_eq!(result.storage.len(), 2);
         assert_eq!(result.storage.get(&hashed_slot1), Some(&U256::from(10)));
@@ -214,8 +214,8 @@ mod tests {
         let address = Address::with_last_byte(42);
         let plain_slot1: WordIndex = 100;
         let plain_slot2: WordIndex = 200;
-        let hashed_slot1 = keccak256(plain_slot1.to_be_bytes());
-        let hashed_slot2 = keccak256(plain_slot2.to_be_bytes());
+        let hashed_slot1 = hashed_word_index(plain_slot1);
+        let hashed_slot2 = hashed_word_index(plain_slot2);
 
         append_headers_to_static_files(&factory, 5);
 

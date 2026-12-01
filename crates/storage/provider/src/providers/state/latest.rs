@@ -3,7 +3,9 @@ use crate::{
 };
 use alloy_primitives::{Address, BlockNumber, Bytes, StorageKey, StorageValue, B256};
 use reth_db_api::{cursor::DbDupCursorRO, tables, transaction::DbTx};
-use reth_primitives_traits::{Account, AccountKey, Bytecode, WordIndex};
+use reth_primitives_traits::{
+    hashed_account_key, hashed_word_index, Account, AccountKey, Bytecode, WordIndex,
+};
 use reth_storage_api::{
     BytecodeReader, DBProvider, StateProofProvider, StorageRootProvider, StorageSettingsCache,
 };
@@ -305,10 +307,7 @@ impl<Provider: DBProvider + BlockHashReader + StorageSettingsCache> StateProvide
         storage_key: WordIndex,
     ) -> ProviderResult<Option<StorageValue>> {
         if self.0.cached_storage_settings().use_hashed_state() {
-            self.hashed_storage_lookup(
-                alloy_primitives::keccak256(account.to_be_bytes()),
-                alloy_primitives::keccak256(storage_key.to_be_bytes()),
-            )
+            self.hashed_storage_lookup(hashed_account_key(account), hashed_word_index(storage_key))
         } else {
             let mut cursor = self.tx().cursor_dup_read::<tables::PlainStorageState>()?;
             if let Some(entry) = cursor.seek_by_key_subkey(account, storage_key)? &&
@@ -358,7 +357,7 @@ mod tests {
 
     use super::*;
     use crate::test_utils::create_test_provider_factory;
-    use alloy_primitives::{keccak256, U256};
+    use alloy_primitives::U256;
     use reth_db_api::{
         models::StorageSettings,
         tables,
@@ -383,8 +382,8 @@ mod tests {
         let address: AccountKey = 1;
         let slot: WordIndex = 1;
 
-        let hashed_address = keccak256(address.to_be_bytes());
-        let hashed_slot = keccak256(slot.to_be_bytes());
+        let hashed_address = hashed_account_key(address);
+        let hashed_slot = hashed_word_index(slot);
 
         let tx = factory.provider_rw().unwrap().into_tx();
         tx.put::<tables::HashedStorages>(
@@ -463,8 +462,8 @@ mod tests {
 
         let address: AccountKey = 1;
         let slot: WordIndex = 5;
-        let hashed_address = keccak256(address.to_be_bytes());
-        let hashed_slot = keccak256(slot.to_be_bytes());
+        let hashed_address = hashed_account_key(address);
+        let hashed_slot = hashed_word_index(slot);
 
         let tx = factory.provider_rw().unwrap().into_tx();
         tx.put::<tables::HashedStorages>(

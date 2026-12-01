@@ -57,8 +57,9 @@ use reth_execution_types::{
 };
 use reth_node_types::{BlockTy, BodyTy, HeaderTy, NodeTypes, ReceiptTy, TxTy};
 use reth_primitives_traits::{
-    Account, AccountKey, Block as _, BlockBody as _, Bytecode, FastInstant as Instant,
-    HashedStorageEntry, RecoveredBlock, SealedHeader, StorageEntry, WordIndex,
+    hashed_account_key, hashed_word_index, Account, AccountKey, Block as _, BlockBody as _,
+    Bytecode, FastInstant as Instant, HashedStorageEntry, RecoveredBlock, SealedHeader,
+    StorageEntry, WordIndex,
 };
 use reth_prune_types::{
     PruneCheckpoint, PruneMode, PruneModes, PruneSegment, MINIMUM_UNWIND_SAFE_DISTANCE,
@@ -1355,9 +1356,9 @@ impl<TX: DbTx + 'static, N: NodeTypesForProvider> DatabaseProvider<TX, N> {
             storage_changeset,
             |address| Ok(hashed_accounts_cursor.seek_exact(keccak256(address))?.map(|kv| kv.1)),
             |address, storage_key| {
-                let hashed_storage_key = keccak256(storage_key.to_be_bytes());
+                let hashed_storage_key = hashed_word_index(storage_key);
                 Ok(hashed_storage_cursor
-                    .seek_by_key_subkey(keccak256(address.to_be_bytes()), hashed_storage_key)?
+                    .seek_by_key_subkey(hashed_account_key(address), hashed_storage_key)?
                     .filter(|s| s.key == hashed_storage_key)
                     .map(|s| s.value))
             },
@@ -2499,11 +2500,11 @@ impl<TX: DbTx + 'static, N: NodeTypes> StorageReader for DatabaseProvider<TX, N>
             addresses_with_keys
                 .into_iter()
                 .map(|(address, storage)| {
-                    let hashed_address = keccak256(address.to_be_bytes());
+                    let hashed_address = hashed_account_key(address);
                     storage
                         .into_iter()
                         .map(|key| -> ProviderResult<_> {
-                            let hashed_key = keccak256(key.to_be_bytes());
+                            let hashed_key = hashed_word_index(key);
                             let value = hashed_storage
                                 .seek_by_key_subkey(hashed_address, hashed_key)?
                                 .filter(|v| v.key == hashed_key)
@@ -2956,8 +2957,8 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
 
             for (address, words) in &storage {
                 for (storage_key, (old_storage_value, _new_storage_value)) in words {
-                    let hashed_address = keccak256(address.to_be_bytes());
-                    let hashed_storage_key = keccak256(storage_key.to_be_bytes());
+                    let hashed_address = hashed_account_key(*address);
+                    let hashed_storage_key = hashed_word_index(*storage_key);
                     let storage_entry =
                         HashedStorageEntry { key: hashed_storage_key, value: *old_storage_value };
                     if hashed_storage_cursor
@@ -3123,8 +3124,8 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypesForProvider> StateWriter
 
             for (address, words) in &storage {
                 for (storage_key, (old_storage_value, _new_storage_value)) in words {
-                    let hashed_address = keccak256(address.to_be_bytes());
-                    let hashed_storage_key = keccak256(storage_key.to_be_bytes());
+                    let hashed_address = hashed_account_key(*address);
+                    let hashed_storage_key = hashed_word_index(*storage_key);
                     let storage_entry =
                         HashedStorageEntry { key: hashed_storage_key, value: *old_storage_value };
                     if hashed_storage_cursor
@@ -3395,8 +3396,8 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
         let mut hashed_storages = changesets
             .into_iter()
             .map(|(BlockNumberAddress((_, address)), storage_entry)| {
-                let hashed_key = keccak256(storage_entry.key.to_be_bytes());
-                (keccak256(address.to_be_bytes()), hashed_key, storage_entry.value)
+                let hashed_key = hashed_word_index(storage_entry.key);
+                (hashed_account_key(address), hashed_key, storage_entry.value)
             })
             .collect::<Vec<_>>();
         hashed_storages.sort_by_key(|(ha, hk, _)| (*ha, *hk));
@@ -3438,10 +3439,10 @@ impl<TX: DbTxMut + DbTx + 'static, N: NodeTypes> HashingWriter for DatabaseProvi
         let hashed_storages =
             storages.into_iter().fold(BTreeMap::new(), |mut map, (address, storage)| {
                 let storage = storage.into_iter().fold(BTreeMap::new(), |mut map, entry| {
-                    map.insert(keccak256(entry.key.to_be_bytes()), entry.value);
+                    map.insert(hashed_word_index(entry.key), entry.value);
                     map
                 });
-                map.insert(keccak256(address.to_be_bytes()), storage);
+                map.insert(hashed_account_key(address), storage);
                 map
             });
 
@@ -4184,8 +4185,10 @@ impl<TX: Send, N: NodeTypes> StoragePath for DatabaseProvider<TX, N> {
 mod tests {
     use super::*;
     use crate::{
-        test_utils::{blocks::BlockchainTestData, create_test_provider_factory},
-        BlockWriter,
+        test_utils::{
+            blocks::BlockchainTestData, create_test_provider_factory, MockNodeTypesWithDB,
+        },
+        BlockWriter, ProviderFactory,
     };
     use alloy_consensus::Header;
     use alloy_eips::BlockNumHash;
@@ -5336,10 +5339,10 @@ mod tests {
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::random();
-        let hashed_address = keccak256(account_key(&address).to_be_bytes());
+        let hashed_address = hashed_account_key(account_key(&address));
 
         let plain_slot: WordIndex = rand::random();
-        let hashed_slot = keccak256(plain_slot.to_be_bytes());
+        let hashed_slot = hashed_word_index(plain_slot);
 
         let current_value = U256::from(100);
         let old_value = U256::from(42);
@@ -5380,7 +5383,7 @@ mod tests {
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::with_last_byte(1);
-        let hashed_address = keccak256(account_key(&address).to_be_bytes());
+        let hashed_address = hashed_account_key(account_key(&address));
         let slot: WordIndex = 5;
         let slot_key = slot.to_be_bytes();
         let hashed_slot = keccak256(slot_key);
@@ -5551,10 +5554,10 @@ mod tests {
         factory.set_storage_settings_cache(storage_settings);
 
         let address = Address::random();
-        let hashed_address = keccak256(account_key(&address).to_be_bytes());
+        let hashed_address = hashed_account_key(account_key(&address));
 
         let plain_slot: WordIndex = rand::random();
-        let hashed_slot = keccak256(plain_slot.to_be_bytes());
+        let hashed_slot = hashed_word_index(plain_slot);
 
         let current_value = U256::from(100);
         let old_value = U256::from(42);
@@ -5597,7 +5600,7 @@ mod tests {
         let address = Address::with_last_byte(1);
         let slot: WordIndex = 5;
         let slot_key = slot.to_be_bytes();
-        let hashed_address = keccak256(account_key(&address).to_be_bytes());
+        let hashed_address = hashed_account_key(account_key(&address));
         let hashed_slot = keccak256(slot_key);
 
         {
@@ -5821,7 +5824,7 @@ mod tests {
             for acct_idx in 0..accounts_per_block {
                 let address = Address::with_last_byte((block_num * 10 + acct_idx as u64) as u8);
                 let hashed_address = keccak256(address);
-                let hashed_id = keccak256(account_key(&address).to_be_bytes());
+                let hashed_id = hashed_account_key(account_key(&address));
 
                 let ha_entry = provider
                     .tx_ref()
@@ -5836,7 +5839,7 @@ mod tests {
 
                 for s in 1..=slots_per_account as u64 {
                     let slot = (s + acct_idx as u64 * 100) as WordIndex;
-                    let hashed_slot = keccak256(slot.to_be_bytes());
+                    let hashed_slot = hashed_word_index(slot);
 
                     let hs_entry = provider
                         .tx_ref()
