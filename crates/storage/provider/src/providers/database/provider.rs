@@ -882,6 +882,20 @@ impl<TX: DbTx + DbTxMut + 'static, N: NodeTypesForProvider> DatabaseProvider<TX,
     /// This includes calculating the resulted state root and comparing it with the parent block
     /// state root.
     pub fn unwind_trie_state_from(&self, from: BlockNumber) -> ProviderResult<()> {
+        // A node that keeps no hashed state, such as one whose state-root strategy streams none,
+        // leaves these tables empty. Unwinding them from the changesets would fill them.
+        if self.tx.entries::<tables::HashedAccounts>()? == 0 &&
+            self.tx.entries::<tables::HashedStorages>()? == 0 &&
+            self.tx.entries::<tables::AccountsTrie>()? == 0 &&
+            self.tx.entries::<tables::StoragesTrie>()? == 0
+        {
+            self.unwind_account_history_indices(self.account_changesets_range(from..)?.iter())?;
+            self.unwind_storage_history_indices(
+                self.storage_changesets_range(from..)?.into_iter(),
+            )?;
+            return Ok(())
+        }
+
         let finish =
             self.get_stage_checkpoint(reth_stages_types::StageId::Finish)?.ok_or_else(|| {
                 ProviderError::InsufficientChangesets { requested: from, available: 0..=0 }
@@ -5189,6 +5203,135 @@ mod tests {
             checkpoint.finish_stage_checkpoint().and_then(|finish| finish.partial_state_trie()),
             Some(2)
         );
+    }
+
+    /// Rows of the plain and hashed state tables.
+    #[derive(Debug, PartialEq, Eq)]
+    struct StateRows {
+        plain_accounts: Vec<(Address, Account)>,
+        plain_storages: Vec<(AccountKey, StorageEntry)>,
+        hashed_accounts: Vec<(B256, Account)>,
+        hashed_storages: Vec<(B256, HashedStorageEntry)>,
+    }
+
+    impl StateRows {
+        fn read(tx: &impl DbTx) -> Self {
+            Self {
+                plain_accounts: Self::rows::<tables::PlainAccountState>(tx),
+                plain_storages: Self::rows::<tables::PlainStorageState>(tx),
+                hashed_accounts: Self::rows::<tables::HashedAccounts>(tx),
+                hashed_storages: Self::rows::<tables::HashedStorages>(tx),
+            }
+        }
+
+        fn rows<T: Table>(tx: &impl DbTx) -> Vec<(T::Key, T::Value)> {
+            tx.cursor_read::<T>().unwrap().walk(None).unwrap().collect::<Result<_, _>>().unwrap()
+        }
+    }
+
+    /// Persists blocks 0..=4, with their hashed state or without it as the engine does under a
+    /// state-root strategy that streams none, and returns the state rows at block 2.
+    fn persist_five_blocks(
+        settings: StorageSettings,
+        keep_hashed_state: bool,
+    ) -> (ProviderFactory<MockNodeTypesWithDB>, StateRows) {
+        let factory = create_test_provider_factory();
+        factory.set_storage_settings_cache(settings);
+        let mut builder = TestBlockBuilder::eth().with_state();
+        let mut blocks = builder.get_executed_blocks(0..5).map(|block| {
+            if keep_hashed_state {
+                return block
+            }
+            ExecutedBlock::new(
+                block.recovered_block,
+                block.execution_output,
+                SortedTrieData::default(),
+            )
+        });
+
+        let provider_rw = factory.provider_rw().unwrap();
+        save_genesis(&provider_rw, &blocks.next().unwrap()).unwrap();
+        let input = SaveBlocksInput::new(blocks.by_ref().take(2).collect(), 0, 0, 2, 2);
+        provider_rw.save_blocks(&input).unwrap();
+        provider_rw.commit().unwrap();
+        let state_at_two = StateRows::read(factory.provider().unwrap().tx_ref());
+        assert_eq!(state_at_two.hashed_accounts.is_empty(), !keep_hashed_state);
+
+        let provider_rw = factory.provider_rw().unwrap();
+        provider_rw.save_blocks(&SaveBlocksInput::new(blocks.collect(), 2, 2, 4, 4)).unwrap();
+        provider_rw.commit().unwrap();
+        assert_ne!(StateRows::read(factory.provider().unwrap().tx_ref()), state_at_two);
+
+        (factory, state_at_two)
+    }
+
+    fn assert_unwound_to_block_two(
+        factory: &ProviderFactory<MockNodeTypesWithDB>,
+        state_at_two: &StateRows,
+    ) {
+        let provider = factory.provider().unwrap();
+        assert_eq!(provider.best_block_number().unwrap(), 2);
+        assert_eq!(&StateRows::read(provider.tx_ref()), state_at_two);
+        for (address, _) in &state_at_two.plain_accounts {
+            assert_eq!(
+                provider.account_history_info(*address, 3, None).unwrap(),
+                HistoryInfo::InPlainState
+            );
+        }
+        for (owner, entry) in &state_at_two.plain_storages {
+            assert_eq!(
+                provider.storage_history_info(*owner, entry.key, 3, None).unwrap(),
+                HistoryInfo::InPlainState
+            );
+        }
+    }
+
+    fn assert_no_trie_rows(factory: &ProviderFactory<MockNodeTypesWithDB>) {
+        let provider = factory.provider().unwrap();
+        assert_eq!(provider.tx_ref().entries::<tables::AccountsTrie>().unwrap(), 0);
+        assert_eq!(provider.tx_ref().entries::<tables::StoragesTrie>().unwrap(), 0);
+    }
+
+    #[test]
+    fn remove_block_and_execution_above_writes_no_hashed_or_trie_rows() {
+        for settings in [StorageSettings::v1(), StorageSettings::v2()] {
+            let (factory, state_at_two) = persist_five_blocks(settings, false);
+
+            let provider_rw = factory.provider_rw().unwrap();
+            provider_rw.remove_block_and_execution_above(2).unwrap();
+            provider_rw.commit().unwrap();
+
+            assert_unwound_to_block_two(&factory, &state_at_two);
+            assert_no_trie_rows(&factory);
+        }
+    }
+
+    #[test]
+    fn take_block_and_execution_above_writes_no_hashed_or_trie_rows() {
+        for settings in [StorageSettings::v1(), StorageSettings::v2()] {
+            let (factory, state_at_two) = persist_five_blocks(settings, false);
+
+            let provider_rw = factory.provider_rw().unwrap();
+            let chain = provider_rw.take_block_and_execution_above(2).unwrap();
+            assert_eq!(chain.range(), 3..=4);
+            provider_rw.commit().unwrap();
+
+            assert_unwound_to_block_two(&factory, &state_at_two);
+            assert_no_trie_rows(&factory);
+        }
+    }
+
+    #[test]
+    fn remove_block_and_execution_above_unwinds_kept_hashed_state() {
+        for settings in [StorageSettings::v1(), StorageSettings::v2()] {
+            let (factory, state_at_two) = persist_five_blocks(settings, true);
+
+            let provider_rw = factory.provider_rw().unwrap();
+            provider_rw.remove_block_and_execution_above(2).unwrap();
+            provider_rw.commit().unwrap();
+
+            assert_unwound_to_block_two(&factory, &state_at_two);
+        }
     }
 
     #[test]
