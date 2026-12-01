@@ -110,8 +110,6 @@ impl<N: NodePrimitives> EthStateCache<N> {
             max_receipts_bytes,
             max_bals_bytes,
             idle_timeout,
-            cache_computed_bals: _,
-            prewarm_bals: _,
             max_concurrent_db_requests,
             max_cached_tx_hashes,
         } = config;
@@ -283,12 +281,6 @@ impl<N: NodePrimitives> EthStateCache<N> {
         rx.await
             .map_err(|_| CacheServiceUnavailable)?
             .map(|maybe_bal| maybe_bal.map(|cached| cached.0))
-    }
-
-    /// Inserts a decoded evm2 BAL into the cache.
-    pub fn insert_bal(&self, block_hash: B256, bal: DecodedBal<Arc<EvmBal>>) {
-        let _ =
-            self.to_service.send(CacheAction::InsertBal { block_hash, bal: CachedBal::new(bal) });
     }
 }
 /// Thrown when the cache service task dropped.
@@ -648,9 +640,6 @@ where
                         CacheAction::BalResult { block_hash, res } => {
                             this.on_new_bal(block_hash, res, now);
                         }
-                        CacheAction::InsertBal { block_hash, bal } => {
-                            this.on_new_bal(block_hash, Ok(Some(bal)), now);
-                        }
                         CacheAction::BlockWithSendersResult { block_hash, res } => {
                             this.on_new_block(block_hash, res, now);
                         }
@@ -749,10 +738,6 @@ enum CacheAction<B: Block, R> {
     BalResult {
         block_hash: B256,
         res: ProviderResult<Option<CachedBal>>,
-    },
-    InsertBal {
-        block_hash: B256,
-        bal: CachedBal,
     },
     CacheNewCanonicalChain {
         chain_change: ChainChange<B, R>,
@@ -1035,8 +1020,6 @@ mod tests {
                 max_blocks: 4,
                 max_receipts: 4,
                 max_bals: 4,
-                cache_computed_bals: false,
-                prewarm_bals: None,
                 max_concurrent_db_requests: 1,
                 max_cached_tx_hashes: 16,
                 ..Default::default()
@@ -1334,8 +1317,6 @@ mod tests {
                         max_blocks: 0,
                         max_receipts: 0,
                         max_bals: 0,
-                        cache_computed_bals: false,
-                        prewarm_bals: None,
                         max_concurrent_db_requests: 1,
                         max_cached_tx_hashes: 0,
                         ..Default::default()
@@ -1417,8 +1398,6 @@ mod tests {
                     max_receipts: 0,
                     max_bals: 4,
                     max_bals_bytes,
-                    cache_computed_bals: false,
-                    prewarm_bals: None,
                     max_concurrent_db_requests: 1,
                     max_cached_tx_hashes: 0,
                     ..Default::default()
@@ -1446,8 +1425,6 @@ mod tests {
                 max_blocks: 4,
                 max_receipts: 0,
                 max_bals: 4,
-                cache_computed_bals: false,
-                prewarm_bals: None,
                 max_concurrent_db_requests: 1,
                 max_cached_tx_hashes: 0,
                 ..Default::default()
@@ -1473,21 +1450,6 @@ mod tests {
             .expect("block exists");
         assert!(bal.is_some());
         assert_eq!(bal_fetches.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn insert_bal_populates_cache_without_provider_fetch() {
-        let fetches = Arc::new(AtomicUsize::default());
-        let provider = TestBalProvider::new(fetches.clone());
-        let cache = EthStateCache::<EthPrimitives>::spawn_with(
-            provider,
-            EthStateCacheConfig { max_bals: 4, ..Default::default() },
-            Runtime::test(),
-        );
-        let block_hash = B256::repeat_byte(0x68);
-        cache.insert_bal(block_hash, test_decoded_evm_bal());
-        assert!(cache.get_bal(block_hash).await.unwrap().is_some());
-        assert_eq!(fetches.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -1530,8 +1492,6 @@ mod tests {
                 max_blocks: 0,
                 max_receipts: 0,
                 max_bals: 4,
-                cache_computed_bals: false,
-                prewarm_bals: None,
                 max_concurrent_db_requests: 1,
                 max_cached_tx_hashes: 0,
                 ..Default::default()

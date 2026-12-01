@@ -471,18 +471,6 @@ where
         let ValidationOutput { executed_block: executed, execution_timing_stats: timing_stats } =
             execute(&mut self.payload_validator, input, ctx)?;
 
-        if let Some(raw_bal) = executed.bal().map(|bal| bal.as_raw_bal().clone()) {
-            let num_hash = executed.recovered_block().num_hash();
-            if let Err(err) = self.provider.bal_store().insert(num_hash, raw_bal) {
-                warn!(
-                    target: "engine::tree",
-                    ?num_hash,
-                    %err,
-                    "Failed to store validated block access list"
-                );
-            }
-        }
-
         // Emit slow block event immediately after execution so it appears even when
         // persistence hasn't completed yet (e.g. blocks arriving faster than persistence).
         if let Some(stats) = timing_stats {
@@ -552,15 +540,9 @@ where
             %validation_err,
             "Invalid block error on new payload",
         );
-        // The Amsterdam Engine API requires `latestValidHash: null` for an undecodable BAL.
-        // <https://github.com/ethereum/execution-apis/blob/df75e230befef0de56ee8833322ed714bacb479c/src/engine/amsterdam.md?plain=1#L129>
-        let latest_valid_hash =
-            if matches!(&validation_err, InsertBlockValidationError::BlockAccessListDecode(_)) {
-                None
-            } else {
-                self.latest_valid_hash_for_invalid_payload(block.parent_hash())
-                    .map_err(InsertBlockFatalError::from)?
-            };
+        let latest_valid_hash = self
+            .latest_valid_hash_for_invalid_payload(block.parent_hash())
+            .map_err(InsertBlockFatalError::from)?;
 
         // keep track of the invalid header unless the consensus impl considers it transient
         let is_transient = match &validation_err {

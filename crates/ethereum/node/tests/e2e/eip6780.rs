@@ -25,6 +25,7 @@
 //! - destroy/recreate cycles at the same `CREATE2` address across transactions and blocks,
 //!   including the collision of a recreate attempt with a persisting destroyed contract.
 
+use crate::utils::storage_word;
 use alloy_network::TransactionBuilder;
 use alloy_primitives::{Address, Bytes, TxKind, B256, U256};
 use alloy_provider::Provider;
@@ -46,6 +47,7 @@ async fn test_eip6780_selfdestruct_osaka() -> eyre::Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "this fork does not validate block access lists (user, 2026-11-30)"]
 async fn test_eip6780_selfdestruct_amsterdam() -> eyre::Result<()> {
     run_selfdestruct_suite(EthereumHardfork::Amsterdam).await
 }
@@ -140,8 +142,8 @@ impl<P: Provider> SuiteCtx<P> {
         Ok(self.provider.get_balance(address).await?)
     }
 
-    async fn slot0(&self, address: Address) -> eyre::Result<U256> {
-        Ok(self.provider.get_storage_at(address, U256::ZERO).await?)
+    fn slot0(&self, address: Address) -> eyre::Result<U256> {
+        storage_word(&self.node, address, 0)
     }
 
     /// Asserts that the account is fully absent: no balance, code, nonce or storage.
@@ -156,7 +158,7 @@ impl<P: Provider> SuiteCtx<P> {
             0,
             "{scenario}: nonce not cleared"
         );
-        assert_eq!(self.slot0(address).await?, U256::ZERO, "{scenario}: storage not cleared");
+        assert_eq!(self.slot0(address)?, U256::ZERO, "{scenario}: storage not cleared");
         Ok(())
     }
 
@@ -170,7 +172,7 @@ impl<P: Provider> SuiteCtx<P> {
         scenario: &str,
     ) -> eyre::Result<()> {
         assert_eq!(&self.provider.get_code_at(address).await?, code, "{scenario}: wrong code");
-        assert_eq!(self.slot0(address).await?, slot0, "{scenario}: wrong storage");
+        assert_eq!(self.slot0(address)?, slot0, "{scenario}: wrong storage");
         assert_eq!(self.balance(address).await?, balance, "{scenario}: wrong balance");
         Ok(())
     }
@@ -239,7 +241,7 @@ async fn prefunded_create2_selfdestruct<P: Provider>(ctx: &mut SuiteCtx<P>) -> e
     ctx.mine_block(vec![factory_create_tx(ctx.factory, false, salt(1), &initcode, eth_tenths(5))])
         .await?;
 
-    assert_eq!(ctx.slot0(ctx.factory).await?, address_word(destroyed), "creation should succeed");
+    assert_eq!(ctx.slot0(ctx.factory)?, address_word(destroyed), "creation should succeed");
     ctx.assert_destroyed(destroyed, "prefunded create2").await?;
     assert_eq!(ctx.balance(beneficiary(1)).await?, eth_tenths(15));
     // the account existed in the database before this block, so the bundle must mark it as
@@ -273,11 +275,11 @@ async fn same_block_prefunded_create2_selfdestruct<P: Provider>(
     ])
     .await?;
 
-    assert_eq!(ctx.slot0(ctx.factory).await?, address_word(destroyed), "creation should succeed");
+    assert_eq!(ctx.slot0(ctx.factory)?, address_word(destroyed), "creation should succeed");
     ctx.assert_destroyed(destroyed, "same-block prefunded create2").await?;
     // the beneficiary contract receives the funds without its code running
     assert_eq!(ctx.balance(contract_beneficiary).await?, eth_tenths(13));
-    assert_eq!(ctx.slot0(contract_beneficiary).await?, U256::ZERO, "beneficiary code must not run");
+    assert_eq!(ctx.slot0(contract_beneficiary)?, U256::ZERO, "beneficiary code must not run");
 
     Ok(())
 }
@@ -292,7 +294,7 @@ async fn create_then_destroy_in_same_tx<P: Provider>(ctx: &mut SuiteCtx<P>) -> e
     ctx.mine_block(vec![factory_create_tx(ctx.factory, true, salt(3), &initcode, eth_tenths(2))])
         .await?;
 
-    assert_eq!(ctx.slot0(ctx.factory).await?, address_word(destroyed), "creation should succeed");
+    assert_eq!(ctx.slot0(ctx.factory)?, address_word(destroyed), "creation should succeed");
     ctx.assert_destroyed(destroyed, "create then destroy in same tx").await?;
     assert_eq!(ctx.balance(beneficiary(3)).await?, eth_tenths(2));
 
@@ -357,7 +359,7 @@ async fn selfdestruct_to_self<P: Provider>(
     )
     .await?;
 
-    assert_eq!(ctx.slot0(ctx.factory).await?, address_word(destroyed), "creation should succeed");
+    assert_eq!(ctx.slot0(ctx.factory)?, address_word(destroyed), "creation should succeed");
     if ctx.fork >= EthereumHardfork::Amsterdam {
         // EIP-8246: instead of burning the funds, the account survives as a balance-only
         // account without nonce, code or storage
@@ -388,7 +390,7 @@ async fn reverted_selfdestruct<P: Provider>(
 
     // the outer frame committed
     assert_eq!(
-        ctx.slot0(fixtures.revert_wrapper).await?,
+        ctx.slot0(fixtures.revert_wrapper)?,
         U256::ONE,
         "reverted selfdestruct: outer frame must commit"
     );
@@ -439,7 +441,7 @@ async fn destroy_and_recreate<P: Provider>(ctx: &mut SuiteCtx<P>) -> eyre::Resul
     // `CREATE2` leaves the value with the factory
     ctx.mine_block(vec![factory_create_tx(ctx.factory, false, salt(8), &initcode, eth_tenths(1))])
         .await?;
-    assert_eq!(ctx.slot0(ctx.factory).await?, U256::ZERO, "creation must collide");
+    assert_eq!(ctx.slot0(ctx.factory)?, U256::ZERO, "creation must collide");
     assert_eq!(ctx.balance(ctx.factory).await?, factory_balance_before + eth_tenths(1));
     ctx.assert_contract(
         contract,
@@ -468,7 +470,7 @@ async fn destroy_and_recreate_in_same_block<P: Provider>(
     ])
     .await?;
 
-    assert_eq!(ctx.slot0(ctx.factory).await?, address_word(contract), "recreation should succeed");
+    assert_eq!(ctx.slot0(ctx.factory)?, address_word(contract), "recreation should succeed");
     ctx.assert_contract(
         contract,
         &runtime,

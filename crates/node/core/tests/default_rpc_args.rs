@@ -31,8 +31,6 @@ fn custom_rpc_defaults_apply_to_cli() {
             max_receipts_bytes: 2048,
             max_bals_bytes: 4096,
             idle_timeout: Duration::from_millis(500),
-            cache_computed_bals: true,
-            prewarm_bals: Some(5),
             max_concurrent_db_requests: 6,
             max_cached_tx_hashes: 7,
         })
@@ -73,7 +71,6 @@ fn custom_rpc_defaults_apply_to_cli() {
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/disallowed-addresses.json"),
         "--rpc-cache.max-blocks",
         "8",
-        "--rpc-cache.prewarm-bals",
     ])
     .args;
     let mut expected = RpcServerArgs {
@@ -85,6 +82,5 @@ fn custom_rpc_defaults_apply_to_cli() {
         ..Default::default()
     };
     expected.rpc_state_cache.max_blocks = 8;
-    expected.rpc_state_cache.prewarm_bals = Some(0);
     assert_eq!(args, expected);
 }

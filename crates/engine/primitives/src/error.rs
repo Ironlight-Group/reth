@@ -80,9 +80,6 @@ pub enum InsertBlockErrorKind {
     /// Block violated consensus rules.
     #[error(transparent)]
     Consensus(#[from] ConsensusError),
-    /// Supplemental block access list bytes could not be decoded.
-    #[error(transparent)]
-    BlockAccessListDecode(#[from] BlockAccessListDecodeError),
     /// Block execution failed.
     #[error(transparent)]
     Execution(#[from] BlockExecutionError),
@@ -97,12 +94,7 @@ pub enum InsertBlockErrorKind {
 impl InsertBlockErrorKind {
     /// Returns whether the error must be reported as an invalid payload.
     pub const fn is_validation_error(&self) -> bool {
-        matches!(
-            self,
-            Self::Consensus(_) |
-                Self::BlockAccessListDecode(_) |
-                Self::Execution(BlockExecutionError::Validation(_))
-        )
+        matches!(self, Self::Consensus(_) | Self::Execution(BlockExecutionError::Validation(_)))
     }
 
     /// Returns an [`InsertBlockValidationError`] if the failure must be reported as an invalid
@@ -115,9 +107,6 @@ impl InsertBlockErrorKind {
         self,
     ) -> Result<InsertBlockValidationError, InsertBlockProcessingError> {
         match self {
-            Self::BlockAccessListDecode(error) => {
-                Ok(InsertBlockValidationError::BlockAccessListDecode(error))
-            }
             Self::Consensus(err) => Ok(InsertBlockValidationError::Consensus(err)),
             Self::Execution(err) => match err {
                 BlockExecutionError::Validation(err) => {
@@ -134,21 +123,6 @@ impl InsertBlockErrorKind {
                 Err(InsertBlockProcessingError::Fatal(InternalBlockExecutionError::msg(err).into()))
             }
         }
-    }
-}
-
-/// Error decoding supplemental block access list bytes.
-#[derive(Debug, thiserror::Error)]
-#[error("failed to decode block access list: {0}")]
-pub struct BlockAccessListDecodeError(#[source] Box<dyn core::error::Error + Send + Sync>);
-
-impl BlockAccessListDecodeError {
-    /// Creates a new block access list decode error.
-    pub fn new<E>(error: E) -> Self
-    where
-        E: core::error::Error + Send + Sync + 'static,
-    {
-        Self(Box::new(error))
     }
 }
 
@@ -186,9 +160,6 @@ pub enum InsertBlockValidationError {
     /// Block violated consensus rules.
     #[error(transparent)]
     Consensus(#[from] ConsensusError),
-    /// Block access list bytes could not be decoded.
-    #[error(transparent)]
-    BlockAccessListDecode(#[from] BlockAccessListDecodeError),
     /// Validation error, transparently wrapping [`BlockValidationError`].
     #[error(transparent)]
     Validation(#[from] BlockValidationError),
@@ -200,15 +171,6 @@ mod tests {
 
     #[test]
     fn ensure_insert_block_validation_error() {
-        let err = InsertBlockErrorKind::BlockAccessListDecode(BlockAccessListDecodeError::new(
-            alloy_rlp::Error::UnexpectedString,
-        ));
-        assert!(err.is_validation_error());
-        assert!(matches!(
-            err.ensure_validation_error(),
-            Ok(InsertBlockValidationError::BlockAccessListDecode(_))
-        ));
-
         assert!(matches!(
             InsertBlockErrorKind::Consensus(ConsensusError::BlockAccessListHashMissing)
                 .ensure_validation_error(),

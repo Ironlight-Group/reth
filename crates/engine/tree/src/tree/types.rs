@@ -1,14 +1,12 @@
 //! Shared types for blockchain tree validation.
 
 use crate::tree::{error::InsertPayloadError, payload_processor::reuse::PoolSeeds};
-use alloy_eip7928::bal::DecodedBal;
 use alloy_eips::eip4895::Withdrawal;
 use alloy_primitives::B256;
 use reth_chain_state::{ExecutedBlock, ExecutionTimingStats};
 use reth_evm::{ConfigureEvm, EvmEnvFor, EvmTypesFor};
 use reth_execution_cache::TxPoolPrewarmCacheSnapshot;
 use reth_primitives_traits::{BlockTy, NodePrimitives};
-use std::sync::Arc;
 
 /// EVM context required to execute a block.
 #[derive(Debug, Clone)]
@@ -30,9 +28,6 @@ pub struct ExecutionEnv<Evm: ConfigureEvm> {
     /// Withdrawals included in the block.
     /// Used to generate prefetch targets for withdrawal addresses.
     pub withdrawals: Option<Vec<Withdrawal>>,
-    /// Optional decoded BAL for the block.
-    /// Used to validate and optimize execution.
-    pub decoded_bal: Option<Arc<DecodedBal>>,
     /// Latest completed txpool-prewarm snapshot for this block's parent state.
     ///
     /// Can be None if txpool prewarming is disabled or the snapshot is not ready for some reason.
@@ -60,7 +55,6 @@ where
             transaction_count: 0,
             gas_used: 0,
             withdrawals: None,
-            decoded_bal: None,
             txpool_snapshot: None,
             pool_seeds: None,
         }

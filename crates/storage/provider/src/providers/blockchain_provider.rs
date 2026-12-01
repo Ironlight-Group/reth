@@ -1220,6 +1220,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn historical_proofs_complete_masked_trie_rows() -> eyre::Result<()> {
         use crate::{StaticFileProviderFactory, StaticFileSegment, StaticFileWriter};
 
@@ -3434,6 +3435,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn state_range_provider_storage_range_and_root() -> eyre::Result<()> {
         let factory = test_provider_factory_with_genesis()?;
         let provider_rw = factory.provider_rw()?;
@@ -3862,6 +3864,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn historical_state_range_provider_reverts_state_change_past_retained_anchor(
     ) -> eyre::Result<()> {
         let mut rng = generators::rng();

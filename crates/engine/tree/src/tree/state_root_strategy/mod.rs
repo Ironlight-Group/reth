@@ -22,18 +22,10 @@
 //!
 //! # Stream delivery contract
 //!
-//! A prepared job exposes update-stream capabilities over its sink. `prepare` installs exactly
-//! one authoritative capability per block, matching the execution mode:
-//!
-//! - On the parallel BAL execution path, prewarm converts the block access list and delivers
-//!   pre-hashed updates through the hashed update stream, terminated by
-//!   [`StateRootUpdateStream::finish`].
-//! - On the serial execution path, per-transaction `StateUpdate`s arrive through the execution
-//!   hook, terminated when the hook is dropped after execution.
-//!
-//! Which path runs depends on runtime conditions (BAL present, caching and prewarming enabled),
-//! so a sink must handle both. Access hints from prewarming are best-effort: they may be
-//! missing, duplicated, or stale, and must not be treated as state updates.
+//! A prepared job exposes update-stream capabilities over its sink. Per-transaction
+//! `StateUpdate`s arrive through the execution hook, terminated when the hook is dropped after
+//! execution. Access hints from prewarming are best-effort: they may be missing, duplicated, or
+//! stale, and must not be treated as state updates.
 //!
 //! # Custom strategies
 //!
@@ -237,7 +229,6 @@ where
     parent_header: &'a SealedHeader<N::BlockHeader>,
     state_provider_factory: OverlayStateProviderFactory<P, N>,
     config: &'a TreeConfig,
-    parallel_bal_execution: bool,
     state: &'a mut EngineApiTreeState<N>,
 }
 
@@ -248,7 +239,6 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StateRootJobContext")
-            .field("parallel_bal_execution", &self.parallel_bal_execution)
             .field("has_pending_sparse_trie_prune", &self.state.pending_sparse_trie_prune())
             .finish_non_exhaustive()
     }
@@ -260,7 +250,6 @@ where
     Evm: ConfigureEvm<Primitives = N>,
 {
     /// Creates a new state-root job context.
-    #[expect(clippy::too_many_arguments)]
     pub(crate) const fn new(
         executor: &'a reth_tasks::Runtime,
         overlay_manager: &'a OverlayManager<N>,
@@ -268,7 +257,6 @@ where
         parent_header: &'a SealedHeader<N::BlockHeader>,
         state_provider_factory: OverlayStateProviderFactory<P, N>,
         config: &'a TreeConfig,
-        parallel_bal_execution: bool,
         state: &'a mut EngineApiTreeState<N>,
     ) -> Self {
         Self {
@@ -278,7 +266,6 @@ where
             parent_header,
             state_provider_factory,
             config,
-            parallel_bal_execution,
             state,
         }
     }
@@ -298,11 +285,6 @@ where
         self.executor
     }
 
-    /// Returns true when validation will use the parallel BAL execution path.
-    pub const fn parallel_bal_execution(&self) -> bool {
-        self.parallel_bal_execution
-    }
-
     /// Consumes the pending sparse trie prune request as in-memory parent-chain blocks, if any.
     ///
     /// Custom strategies that maintain a reusable sparse trie should call this when starting the
@@ -314,15 +296,13 @@ where
 
 /// Prepared per-block state-root work and its update-stream capabilities.
 ///
-/// The capabilities are populated by the strategy's `prepare` according to the execution
-/// mode: the execution hook on the serial path, the hashed update stream on the parallel BAL
-/// path, never both. Each capability is taken once by the code that produces its messages
-/// and is not retained here, so the task's update channel closes when the producers are done.
+/// The capabilities are populated by the strategy's `prepare`. Each capability is taken once by
+/// the code that produces its messages and is not retained here, so the task's update channel
+/// closes when the producers are done.
 pub struct PreparedStateRootJob<N: NodePrimitives> {
     job: Box<dyn StateRootJob<N>>,
     execution_hook: Option<StateRootUpdateHook>,
     hint_stream: Option<StateRootHintStream>,
-    hashed_update_stream: Option<StateRootUpdateStream>,
     hashed_state_rx: Option<mpsc::Receiver<Arc<HashedPostState>>>,
 }
 
@@ -332,7 +312,6 @@ impl<N: NodePrimitives> fmt::Debug for PreparedStateRootJob<N> {
             .field("name", &self.job.name())
             .field("has_execution_hook", &self.execution_hook.is_some())
             .field("has_hint_stream", &self.hint_stream.is_some())
-            .field("has_hashed_update_stream", &self.hashed_update_stream.is_some())
             .field("has_hashed_state_rx", &self.hashed_state_rx.is_some())
             .finish()
     }
@@ -344,16 +323,10 @@ impl<N: NodePrimitives> PreparedStateRootJob<N> {
         job: Box<dyn StateRootJob<N>>,
         hashed_state_rx: Option<mpsc::Receiver<Arc<HashedPostState>>>,
     ) -> Self {
-        Self {
-            job,
-            execution_hook: None,
-            hint_stream: None,
-            hashed_update_stream: None,
-            hashed_state_rx,
-        }
+        Self { job, execution_hook: None, hint_stream: None, hashed_state_rx }
     }
 
-    /// Attaches the execution hook capability (serial execution path).
+    /// Attaches the execution hook capability.
     pub fn with_execution_hook(mut self, hook: StateRootUpdateHook) -> Self {
         self.execution_hook = Some(hook);
         self
@@ -362,12 +335,6 @@ impl<N: NodePrimitives> PreparedStateRootJob<N> {
     /// Attaches the hint stream capability.
     pub fn with_hint_stream(mut self, hint_stream: StateRootHintStream) -> Self {
         self.hint_stream = Some(hint_stream);
-        self
-    }
-
-    /// Attaches the hashed update stream capability (parallel BAL path).
-    pub fn with_hashed_update_stream(mut self, stream: StateRootUpdateStream) -> Self {
-        self.hashed_update_stream = Some(stream);
         self
     }
 
@@ -384,11 +351,6 @@ impl<N: NodePrimitives> PreparedStateRootJob<N> {
     /// Takes the hint stream for transaction prewarming.
     pub const fn take_hint_stream(&mut self) -> Option<StateRootHintStream> {
         self.hint_stream.take()
-    }
-
-    /// Takes the hashed update stream, present only on the parallel BAL path.
-    pub const fn take_hashed_update_stream(&mut self) -> Option<StateRootUpdateStream> {
-        self.hashed_update_stream.take()
     }
 
     /// Takes the optional hashed-state receiver produced by the job.
@@ -925,7 +887,6 @@ where
             parent_header,
             state_provider_factory,
             config,
-            parallel_bal_execution,
             state: _,
         } = ctx;
 
@@ -943,21 +904,12 @@ where
             },
         );
 
-        // The execution mode decides who finishes the update stream: the execution hook on
-        // the serial path, the BAL streamer on the parallel path. Both come from one slot in
-        // the handle, so only one of them can exist.
-        let (hashed_update_stream, execution_hook): (
-            Option<StateRootUpdateStream>,
-            Option<StateRootUpdateHook>,
-        ) = match parallel_bal_execution {
-            true => (Some(handle.take_hashed_update_stream()), None),
-            false => (None, Some(handle.take_execution_hook())),
-        };
+        let execution_hook = handle.take_execution_hook();
         let hint_stream = handle.take_hint_stream();
 
         let hashed_state_rx = Some(handle.take_hashed_state_rx());
 
-        let mut prepared = PreparedStateRootJob::new(
+        let prepared = PreparedStateRootJob::new(
             Box::new(SparseTrieStateRootJob {
                 pending_trie_rx,
                 overlay_manager: overlay_manager.clone(),
@@ -969,13 +921,8 @@ where
             }),
             hashed_state_rx,
         )
-        .with_hint_stream(hint_stream);
-        if let Some(hook) = execution_hook {
-            prepared = prepared.with_execution_hook(hook);
-        }
-        if let Some(stream) = hashed_update_stream {
-            prepared = prepared.with_hashed_update_stream(stream);
-        }
+        .with_hint_stream(hint_stream)
+        .with_execution_hook(execution_hook);
         Ok(prepared)
     }
 
@@ -1604,6 +1551,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn payload_builder_trie_matches_serial_root_and_can_be_reused() {
         reth_tracing::init_test_tracing();
 

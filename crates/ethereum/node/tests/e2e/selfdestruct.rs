@@ -1,12 +1,14 @@
 //! E2E tests for SELFDESTRUCT behavior and output state verification.
 //!
 //! These tests verify that:
-//! - Pre-Dencun: SELFDESTRUCT clears storage and code, output state reflects this
+//! - Pre-Dencun: SELFDESTRUCT clears code, output state reflects this, and persisted storage words
+//!   stay because storage carries no wipe
 //! - Post-Dencun (EIP-6780): SELFDESTRUCT only works in same-tx creation, state persists
 //!
 //! We disable prewarming to ensure deterministic cache behavior and verify the execution
 //! output state contains the expected account status after SELFDESTRUCT.
 
+use crate::utils::storage_word;
 use alloy_primitives::{bytes, Bytes, U256};
 use alloy_provider::Provider;
 use reth_chainspec::EthereumHardfork;
@@ -113,11 +115,11 @@ async fn test_selfdestruct_post_dencun() -> eyre::Result<()> {
         "Post-Dencun (EIP-6780): Account should NOT be destroyed when SELFDESTRUCT called on existing contract"
     );
 
-    // Verify via RPC that code and storage persist
+    // Verify that code and storage persist
     let code_after = provider.get_code_at(contract_address).await?;
     assert!(!code_after.is_empty(), "Post-Dencun: Contract code should persist");
 
-    let slot0_after = provider.get_storage_at(contract_address, U256::ZERO).await?;
+    let slot0_after = storage_word(&node, contract_address, 0)?;
     assert_eq!(slot0_after, U256::from(0x42), "Post-Dencun: Storage should persist");
 
     // Send another transaction to the contract address in a new block.
@@ -138,7 +140,7 @@ async fn test_selfdestruct_post_dencun() -> eyre::Result<()> {
     let code_final = provider.get_code_at(contract_address).await?;
     assert!(!code_final.is_empty(), "Post-Dencun: Contract code should still persist");
 
-    let slot0_final = provider.get_storage_at(contract_address, U256::ZERO).await?;
+    let slot0_final = storage_word(&node, contract_address, 0)?;
     assert_eq!(slot0_final, U256::from(0x42), "Post-Dencun: Storage should still persist");
 
     Ok(())
@@ -176,11 +178,11 @@ async fn test_selfdestruct_same_tx_post_dencun() -> eyre::Result<()> {
         "Post-Dencun same-tx: Account was created and selfdestructed in the same transaction, no trace in execution state"
     );
 
-    // Verify via RPC that code and storage are cleared
+    // Verify that code and storage are cleared
     let code = provider.get_code_at(contract_address).await?;
     assert!(code.is_empty(), "Post-Dencun same-tx: Contract code should be deleted");
 
-    let slot0 = provider.get_storage_at(contract_address, U256::ZERO).await?;
+    let slot0 = storage_word(&node, contract_address, 0)?;
     assert_eq!(slot0, U256::ZERO, "Post-Dencun same-tx: Storage should be cleared");
 
     // Send ETH to the destroyed address in a new block to test cache behavior
@@ -200,15 +202,16 @@ async fn test_selfdestruct_same_tx_post_dencun() -> eyre::Result<()> {
 /// Tests SELFDESTRUCT behavior pre-Dencun (Shanghai).
 ///
 /// Pre-Dencun:
-/// - SELFDESTRUCT deletes contract code and storage regardless of when contract was created
+/// - SELFDESTRUCT deletes contract code regardless of when contract was created
 /// - The output state MUST mark the account as destroyed
+/// - Storage carries no wipe, so the destroyed account's persisted words stay
 ///
 /// This test verifies:
 /// 1. Contract deploys with storage
-/// 2. SELFDESTRUCT deletes code and storage
+/// 2. SELFDESTRUCT deletes code, and the persisted storage word stays
 /// 3. Output state shows account IS destroyed
 #[tokio::test]
-async fn test_selfdestruct_pre_dencun() -> eyre::Result<()> {
+async fn test_selfdestruct_pre_dencun_keeps_storage_words() -> eyre::Result<()> {
     reth_tracing::init_test_tracing();
 
     let (mut node, wallet) = setup_node(EthereumHardfork::Shanghai).await?;
@@ -232,12 +235,12 @@ async fn test_selfdestruct_pre_dencun() -> eyre::Result<()> {
         "Pre-Dencun: Account MUST be marked as destroyed in output state"
     );
 
-    // Verify via RPC that code and storage are cleared
+    // Verify that code is cleared and the persisted storage word stays
     let code_after = provider.get_code_at(contract_address).await?;
     assert!(code_after.is_empty(), "Pre-Dencun: Contract code should be deleted");
 
-    let slot0_after = provider.get_storage_at(contract_address, U256::ZERO).await?;
-    assert_eq!(slot0_after, U256::ZERO, "Pre-Dencun: Storage should be cleared");
+    let slot0_after = storage_word(&node, contract_address, 0)?;
+    assert_eq!(slot0_after, U256::from(0x42), "Pre-Dencun: Storage word should stay");
 
     // Send ETH to the destroyed contract address in a new block.
     // This tests cache behavior - the cache should correctly reflect the account was destroyed.
@@ -258,9 +261,9 @@ async fn test_selfdestruct_pre_dencun() -> eyre::Result<()> {
     let code_final = provider.get_code_at(contract_address).await?;
     assert!(code_final.is_empty(), "Pre-Dencun: Contract code should remain deleted");
 
-    // Verify storage is still cleared
-    let slot0_final = provider.get_storage_at(contract_address, U256::ZERO).await?;
-    assert_eq!(slot0_final, U256::ZERO, "Pre-Dencun: Storage should remain cleared");
+    // Verify the storage word still stays
+    let slot0_final = storage_word(&node, contract_address, 0)?;
+    assert_eq!(slot0_final, U256::from(0x42), "Pre-Dencun: Storage word should still stay");
 
     // Verify the account now has the ETH balance we sent
     let balance = provider.get_balance(contract_address).await?;
@@ -325,11 +328,11 @@ async fn test_selfdestruct_same_tx_preexisting_account_post_dencun() -> eyre::Re
         "Post-Dencun same-tx with prior ETH: Account MUST be marked as destroyed"
     );
 
-    // Verify via RPC that code and storage are cleared
+    // Verify that code and storage are cleared
     let code = provider.get_code_at(future_contract_address).await?;
     assert!(code.is_empty(), "Post-Dencun same-tx: Contract code should be deleted");
 
-    let slot0 = provider.get_storage_at(future_contract_address, U256::ZERO).await?;
+    let slot0 = storage_word(&node, future_contract_address, 0)?;
     assert_eq!(slot0, U256::ZERO, "Post-Dencun same-tx: Storage should be cleared");
 
     // Balance should be zero (sent to beneficiary during SELFDESTRUCT)
@@ -351,7 +354,7 @@ async fn test_selfdestruct_same_tx_preexisting_account_post_dencun() -> eyre::Re
     let code_final = provider.get_code_at(future_contract_address).await?;
     assert!(code_final.is_empty(), "Code should remain empty after ETH transfer");
 
-    let slot0_final = provider.get_storage_at(future_contract_address, U256::ZERO).await?;
+    let slot0_final = storage_word(&node, future_contract_address, 0)?;
     assert_eq!(slot0_final, U256::ZERO, "Storage should remain cleared");
 
     Ok(())

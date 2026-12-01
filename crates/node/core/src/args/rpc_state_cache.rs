@@ -1,5 +1,5 @@
 use super::{database::parse_byte_size, DefaultRpcServerArgs};
-use clap::{builder::Resettable, Args};
+use clap::Args;
 use reth_cli_util::parsers::{format_duration, parse_duration};
 use reth_rpc_server_types::constants::cache::{
     DEFAULT_BAL_CACHE_MAX_BYTES, DEFAULT_BAL_CACHE_MAX_LEN, DEFAULT_BLOCK_CACHE_MAX_BYTES,
@@ -54,25 +54,6 @@ pub struct RpcStateCacheArgs {
     #[arg(long = "rpc-cache.idle-timeout", value_name = "DURATION", value_parser = parse_duration, default_value = format_duration(DefaultRpcServerArgs::get_global().rpc_state_cache.idle_timeout))]
     pub idle_timeout: Duration,
 
-    /// Cache block access lists computed by RPC requests for transaction tracing.
-    #[arg(long = "rpc-cache.cache-computed-bals", default_value_t = DefaultRpcServerArgs::get_global().rpc_state_cache.cache_computed_bals)]
-    pub cache_computed_bals: bool,
-
-    /// Replay new canonical blocks to cache block access lists until native BAL support.
-    ///
-    /// Optionally replay the latest BLOCKS blocks sequentially on startup. Without a count, only
-    /// new blocks are prewarmed. Implies --rpc-cache.cache-computed-bals.
-    /// Prewarming stops when a canonical block with a block access list hash is received.
-    #[arg(
-        long = "rpc-cache.prewarm-bals",
-        value_name = "BLOCKS",
-        num_args = 0..=1,
-        default_missing_value = "0",
-        default_value = Resettable::from(DefaultRpcServerArgs::get_global().rpc_state_cache.prewarm_bals.map(|v| v.to_string().into())),
-        require_equals = true,
-    )]
-    pub prewarm_bals: Option<usize>,
-
     /// Max number of concurrent database requests.
     #[arg(
         long = "rpc-cache.max-concurrent-db-requests",
@@ -98,8 +79,6 @@ impl RpcStateCacheArgs {
         self.max_receipts_bytes = 0;
         self.max_bals_bytes = 0;
         self.idle_timeout = Duration::ZERO;
-        self.cache_computed_bals = false;
-        self.prewarm_bals = None;
     }
 }
 
@@ -113,8 +92,6 @@ impl Default for RpcStateCacheArgs {
             max_receipts_bytes: DEFAULT_RECEIPT_CACHE_MAX_BYTES,
             max_bals_bytes: DEFAULT_BAL_CACHE_MAX_BYTES,
             idle_timeout: DEFAULT_CACHE_IDLE_TIMEOUT,
-            cache_computed_bals: false,
-            prewarm_bals: None,
             max_concurrent_db_requests: DEFAULT_CONCURRENT_DB_REQUESTS,
             max_cached_tx_hashes: DEFAULT_MAX_CACHED_TX_HASHES,
         }
@@ -193,8 +170,6 @@ mod tests {
             max_receipts_bytes: 2048,
             max_bals_bytes: 4096,
             idle_timeout: Duration::from_secs(60),
-            cache_computed_bals: true,
-            prewarm_bals: Some(10),
             ..Default::default()
         };
 
@@ -206,7 +181,5 @@ mod tests {
         assert_eq!(args.max_receipts_bytes, 0);
         assert_eq!(args.max_bals_bytes, 0);
         assert_eq!(args.idle_timeout, Duration::ZERO);
-        assert!(!args.cache_computed_bals);
-        assert_eq!(args.prewarm_bals, None);
     }
 }

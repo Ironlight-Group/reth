@@ -9,17 +9,16 @@
 //!
 //! ## Validation phases
 //!
-//! 1. Fetch the parent header and spawn `payload-convert`, which converts payloads into sealed
-//!    blocks and runs header, parent-header, and pre-execution consensus validation.
-//! 2. Build the parent state provider, EVM environment, transaction iterator, lazy ancestor
-//!    overlay, and optional decoded EIP-7928 block access list (BAL).
+//! 1. Refuse a block that carries an EIP-7928 block access list (BAL), since this fork does not
+//!    validate BALs. Fetch the parent header and spawn `payload-convert`, which converts payloads
+//!    into sealed blocks and runs header, parent-header, and pre-execution consensus validation.
+//! 2. Build the parent state provider, EVM environment, transaction iterator, and lazy ancestor
+//!    overlay.
 //! 3. Prepare the per-block state-root job. The default strategy picks a skipped, synchronous, or
 //!    sparse-trie job from [`TreeConfig`].
 //! 4. Spawn the payload processor. This always prepares transaction conversion and prewarming; a
 //!    streaming state-root job can provide a sink for prewarm and execution updates.
-//! 5. Execute the block. BAL payloads use the parallel BAL execute path only when state caching and
-//!    BAL parallel execution are enabled. Otherwise the regular executor still builds and validates
-//!    the BAL before post-execution consensus uses the decoded BAL hash.
+//! 5. Execute the block.
 //! 6. Stop prewarming, terminate execution caching, spawn `hash-post-state`, await
 //!    `payload-convert` and `receipt-root`, then run post-execution consensus validation.
 //! 7. Resolve the state root by finishing the prepared job. The sparse-trie job falls back to
@@ -32,10 +31,10 @@
 //! | Work | Spawned when | Role | Completion point |
 //! | --- | --- | --- | --- |
 //! | `payload-convert` | parent is known | convert payloads, validate header and body roots | after execution, unless the gas sanity check awaits it earlier |
-//! | `tx-iterator` | payload processor setup | convert transactions, using rayon for larger blocks | consumed by regular and BAL execution |
-//! | `prewarm` | payload processor setup | warm execution caches; in BAL mode, stream BAL-derived trie targets | stopped after execution, then caching is terminated |
+//! | `tx-iterator` | payload processor setup | convert transactions, using rayon for larger blocks | consumed by execution |
+//! | `prewarm` | payload processor setup | warm execution caches | stopped after execution, then caching is terminated |
 //! | proof workers | sparse-trie task setup | fetch trie proofs for sparse trie updates | consumed by the sparse trie task |
-//! | `sparse-trie` | sparse-trie task setup | apply execution or BAL updates and compute the state root | awaited by the state-root job |
+//! | `sparse-trie` | sparse-trie task setup | apply execution updates and compute the state root | awaited by the state-root job |
 //! | `receipt-root` | execution start | compute receipt root and logs bloom incrementally | awaited before post-execution consensus |
 //! | `hash-post-state` | after execution | hash changed accounts and storage from `BundleState` | awaited by post-execution validation and root computation |
 //! | `serial-root` | sparse trie timeout fallback | race serial state-root computation against the sparse trie task | polled by the sparse-trie job |
@@ -54,29 +53,24 @@
 //!     participant Hash as hash-post-state
 //!     participant Deferred as deferred trie task
 //!
+//!     Main->>Main: refuse a block that carries a BAL
 //!     Main->>Convert: spawn convert and pre-execution validation
-//!     Main->>Main: parent provider, EVM env, optional BAL decode
+//!     Main->>Main: parent provider and EVM env
 //!     Main->>Tx: spawn transaction conversion
 //!     alt sparse-trie job
 //!         Main->>Trie: spawn proof workers and sparse trie
 //!     end
-//!     Main->>Prewarm: spawn transaction, BAL, or skipped prewarm
+//!     Main->>Prewarm: spawn transaction or skipped prewarm
 //!     Main->>Receipt: spawn receipt root task
-//!     alt BAL path eligible
-//!         Main->>Exec: execute_block_bal
-//!         Prewarm->>Trie: BAL-derived sparse trie updates
-//!     else regular execution
-//!         Tx-->>Exec: recovered transactions in block order
-//!         Main->>Exec: execute_block
-//!         Exec->>Receipt: stream receipts
-//!         Exec->>Trie: stream state hook updates
-//!         Exec->>Exec: rebuild and validate BAL when present
-//!     end
+//!     Tx-->>Exec: recovered transactions in block order
+//!     Main->>Exec: execute_block
+//!     Exec->>Receipt: stream receipts
+//!     Exec->>Trie: stream state hook updates
 //!     Main->>Prewarm: stop prewarming and terminate cache
 //!     Main->>Hash: spawn changed-state hashing
 //!     Convert-->>Main: sealed block
 //!     Receipt-->>Main: receipt root and logs bloom
-//!     Main->>Main: post-execution consensus and BAL hash check
+//!     Main->>Main: post-execution consensus
 //!     Hash-->>Main: hashed post state
 //!     alt sparse-trie job
 //!         Trie-->>Main: state root and trie updates
@@ -96,9 +90,7 @@
 //! `INVALID_PAYLOAD_ATTRIBUTES` without rolling back the forkchoice update.
 
 use crate::tree::{
-    error::{
-        BlockAccessListDecodeError, InsertBlockError, InsertBlockErrorKind, InsertPayloadError,
-    },
+    error::{InsertBlockError, InsertBlockErrorKind, InsertPayloadError},
     instrumented_state::{InstrumentedStateProvider, StateProviderMetrics, StateProviderStats},
     metrics::PrewarmReuseStats,
     payload_processor::{
@@ -111,10 +103,6 @@ use crate::tree::{
     PayloadHandle, TreeConfig, WaitForCaches,
 };
 use alloy_consensus::{transaction::Either, Transaction as _};
-use alloy_eip7928::{
-    bal::{Bal, DecodedBal},
-    BlockAccessList,
-};
 use alloy_eips::{eip1898::BlockWithParent, eip4895::Withdrawal, NumHash};
 use alloy_primitives::{map::B256Set, B256};
 use reth_tasks::LazyHandle;
@@ -124,11 +112,11 @@ use crate::tree::{
     state_root_strategy::{
         DefaultStateRootStrategy, LazyHashedPostState, PayloadStateRootHandle,
         PayloadStateRootJobContext, StateRootHintStream, StateRootJobContext, StateRootStrategy,
-        StateRootUpdateHook, StateRootUpdateStream,
+        StateRootUpdateHook,
     },
 };
 use alloy_primitives::Address;
-use evm2::evm::{AccountInfo, Bal as EvmBal};
+use evm2::evm::AccountInfo;
 use reth_chain_state::{CanonicalInMemoryState, ExecutedBlock, ExecutionTimingStats};
 use reth_consensus::{ConsensusError, FullConsensus, ReceiptRootBloom};
 use reth_engine_primitives::{
@@ -141,7 +129,6 @@ use reth_evm::{
     EvmEnvFor, EvmTypesFor, ExecutableTxFor, ExecutionCtxFor, OnStateHook, SpecFor,
 };
 use reth_execution_cache::{CacheFillMode, CacheStats};
-use reth_execution_types::DecodedEvmBal;
 use reth_network_p2p::full_block::SealedBlockWithAccessList;
 use reth_payload_builder::{PayloadBuilderLease, PayloadBuilderResources};
 use reth_payload_primitives::{
@@ -297,8 +284,6 @@ where
     /// None if txpool prewarming is disabled.
     #[debug(skip)]
     txpool_prewarm: Option<txpool_prewarm::Handle<Evm::Primitives, P, Evm>>,
-    /// Scratch buffer reused for BAL hash encoding across validated blocks.
-    bal_hash_buf: Vec<u8>,
 }
 
 impl<N, P, Evm, V> BasicEngineValidator<P, Evm, V>
@@ -354,7 +339,6 @@ where
             overlay_manager,
             state_root_strategy: Arc::new(DefaultStateRootStrategy::default()),
             txpool_prewarm: None,
-            bal_hash_buf: Vec::new(),
         }
     }
 
@@ -482,6 +466,16 @@ where
         V: PayloadValidator<T, Block = N::Block> + Clone,
         Evm: ConfigureEngineEvm<T::ExecutionData, Primitives = N>,
     {
+        // This fork does not validate block access lists, so it refuses a block that carries one
+        // instead of accepting it unchecked.
+        if input.has_block_access_list() {
+            return Err(InsertBlockError::new(
+                self.convert_to_block(input)?,
+                ConsensusError::BlockAccessListHashUnexpected.into(),
+            )
+            .into())
+        }
+
         let parent_hash = input.parent_hash();
         let _txpool_pause = self.txpool_prewarm.as_ref().map(txpool_prewarm::Handle::pause);
         let txpool_snapshot =
@@ -574,20 +568,6 @@ where
             .as_ref()
             .and_then(|prewarmer| prewarmer.seeds(parent_hash, &evm_env));
 
-        // Extract the decoded BAL, if present. Undecodable block access list bytes invalidate the
-        // payload.
-        let decoded_bal =
-            ensure_ok!(input.try_decoded_access_list().map_err(BlockAccessListDecodeError::new))
-                .map(Arc::new);
-
-        if let Some(decoded_bal) = decoded_bal.as_deref() {
-            // Reject oversized BAL sidecars before executing the block.
-            ensure_ok!(decoded_bal
-                .as_bal()
-                .validate_gas_limit(input.gas_limit())
-                .map_err(ConsensusError::from));
-        }
-
         let env = ExecutionEnv {
             evm_env,
             hash: input.hash(),
@@ -596,15 +576,12 @@ where
             transaction_count: input.transaction_count(),
             gas_used: input.gas_used(),
             withdrawals: input.withdrawals().map(|w| w.to_vec()),
-            decoded_bal: decoded_bal.as_ref().map(Arc::clone),
             txpool_snapshot: txpool_snapshot.clone(),
             pool_seeds,
         };
 
         // Get an iterator over the transactions in the payload
         let txs = self.tx_iterator_for(&input)?;
-
-        let parallel_bal_execution = ensure_ok!(self.bal_path_eligible(env.decoded_bal.as_deref()));
 
         // Prepare the state-root job before execution so it can provide streaming hooks.
         let mut state_root_job =
@@ -615,7 +592,6 @@ where
                 &parent_block,
                 state_provider_factory.clone(),
                 &self.config,
-                parallel_bal_execution,
                 ctx.state_mut(),
             )));
         let state_root_job_name = state_root_job.name();
@@ -626,13 +602,11 @@ where
             "Prepared state root job"
         );
 
-        // The hook exists only when `prepare` installed it (serial path); on the parallel BAL
-        // path the authoritative capability went to the hashed update stream instead.
+        // The hook exists only when `prepare` installed it.
         let execution_state_hook = state_root_job.take_execution_hook();
         // The prewarm capabilities go to the code that produces their messages and are not
         // retained anywhere else, so the task's update channel closes when producers finish.
         let hint_stream = state_root_job.take_hint_stream();
-        let hashed_update_stream = state_root_job.take_hashed_update_stream();
 
         // Spawn transaction conversion and prewarming.
         let mut handle = ensure_ok!(self.spawn_payload_processor(
@@ -640,8 +614,6 @@ where
             txs,
             state_provider_factory.clone(),
             hint_stream,
-            hashed_update_stream,
-            parallel_bal_execution,
         ));
 
         // Create optional cache stats for detailed block logging
@@ -661,7 +633,7 @@ where
         //
         // `fill_on_miss` controls whether the loaded value after a cache miss will be inserted
         // back into the cache. On a glance it seems to be always useful to do this. However,
-        // in practice, for the serial/non-BAL execution, it's not needed and is net negative:
+        // in practice, for serial execution, it's not needed and is net negative:
         //
         // - It's not necessary because the revm machinery provides layer of caching itself. That
         //   means a value for a miss will be recorded in revm's cache.
@@ -719,28 +691,17 @@ where
         // The receipt root task is spawned before execution and receives receipts incrementally
         // as transactions complete, allowing parallel computation during execution.
         let execute_block_start = Instant::now();
-        let execution_result = if parallel_bal_execution {
-            self.execute_block_bal(env, &input, &handle, &make_state_provider)
-        } else {
-            let state_provider = make_state_provider(false);
-            match state_provider {
-                Ok(state_provider) => self.execute_block(
-                    state_provider,
-                    env,
-                    &input,
-                    &mut handle,
-                    execution_state_hook,
-                ),
-                Err(err) => Err(err.into()),
+        let execution_result = match make_state_provider(false) {
+            Ok(state_provider) => {
+                self.execute_block(state_provider, env, &input, &mut handle, execution_state_hook)
             }
+            Err(err) => Err(err.into()),
         };
         let execution_duration = execute_block_start.elapsed();
         if let (Some(metrics), Some(stats)) = (&state_provider_metrics, &state_provider_stats) {
             metrics.record_totals(stats);
         }
-        let (output, senders, receipt_root_rx, executed_bal) = ensure_ok!(execution_result);
-        let (built_bal, evm_bal) =
-            executed_bal.map(|ExecutedBal { alloy, evm }| (alloy, evm)).unzip();
+        let (output, senders, receipt_root_rx) = ensure_ok!(execution_result);
 
         // After executing the block we can stop prewarming transactions
         handle.stop_prewarming_execution();
@@ -802,8 +763,7 @@ where
                 &parent_block,
                 &output,
                 &mut ctx,
-                receipt_root_bloom,
-                built_bal
+                receipt_root_bloom
             ),
             block
         );
@@ -914,16 +874,8 @@ where
             let _ = valid_block_tx.send(());
         }
 
-        // The payload's raw bytes are already bound to this header: payload-to-block conversion
-        // and downloaded-sidecar verification both check their hash against it, so pairing them
-        // with the BAL this execution produced is sound. The zip leaves the BAL unset for a
-        // downloaded block that carried only a BAL hash and no sidecar.
-        let bal = evm_bal.zip(decoded_bal).map(|(evm_bal, decoded_bal)| {
-            Arc::new(DecodedEvmBal::with_raw_bal(evm_bal, decoded_bal.as_raw_bal().clone()))
-        });
-        let executed_block = self
-            .spawn_deferred_trie_task(Arc::new(block), output, hashed_state, trie_output)
-            .with_bal(bal);
+        let executed_block =
+            self.spawn_deferred_trie_task(Arc::new(block), output, hashed_state, trie_output);
         Ok(ValidationOutput::new(executed_block, timing_stats))
     }
 
@@ -1015,7 +967,7 @@ where
         handle: &mut PayloadHandle<impl ExecutableTxFor<Evm>, Err, N::Receipt, EvmTypesFor<Evm>>,
         state_hook: Option<StateRootUpdateHook>,
     ) -> Result<
-        (BlockExecutionOutput<N::Receipt>, Vec<Address>, ReceiptRootReceiver, Option<ExecutedBal>),
+        (BlockExecutionOutput<N::Receipt>, Vec<Address>, ReceiptRootReceiver),
         InsertBlockErrorKind,
     >
     where
@@ -1030,8 +982,7 @@ where
         let transaction_count = input.transaction_count();
         let (receipt_tx, result_rx) = self.spawn_receipt_root_task(transaction_count);
         let executed_tx_index = Arc::clone(handle.executed_tx_index());
-        // Reuse validation reads must not alter a block's access list.
-        let prewarm_results = handle.prewarm_results().filter(|_| !input.has_block_access_list());
+        let prewarm_results = handle.prewarm_results();
         let execution_start = Instant::now();
         let evm_config = self.evm_config.clone().with_jit_support();
         // The execution context reads every sender, so recover them before execution starts.
@@ -1044,8 +995,8 @@ where
             .execution_ctx_for(input, &recovered_senders)
             .map_err(BlockExecutionError::other)?;
 
-        let (output, senders, built_bal) = debug_span!(target: "engine::tree", "execute_block")
-            .in_scope(|| {
+        let (output, senders) =
+            debug_span!(target: "engine::tree", "execute_block").in_scope(|| {
                 let db = StateProviderDatabase::new(state_provider);
                 let evm = if self.config.precompile_cache_disabled() {
                     evm_config.evm_with_env(db, env.evm_env)
@@ -1059,9 +1010,6 @@ where
                 };
                 let mut executor =
                     evm_config.block_executor_factory().create_executor(evm, execution_ctx);
-                if input.has_block_access_list() {
-                    executor.enable_block_access_list_builder();
-                }
                 if let Some(mut state_hook) = state_hook {
                     executor.set_state_hook(move |state| state_hook.on_state(state));
                 }
@@ -1075,140 +1023,22 @@ where
                 )?;
 
                 let post_exec_start = Instant::now();
-                let (output, built_bal) = executor.finish_with_prepared_block_access_list()?;
+                let output = executor.finish()?;
                 self.metrics.record_post_execution(post_exec_start.elapsed());
-                Ok::<_, BlockExecutionError>((output, senders, built_bal))
+                Ok::<_, BlockExecutionError>((output, senders))
             })?;
         drop(receipt_tx);
         // Free stale results off the execution path.
         if let Some(results) = prewarm_results {
             self.runtime.spawn_drop(results);
         }
-        let built_bal =
-            built_bal.map(|bal| ExecutedBal { alloy: (&bal).into(), evm: Arc::new(bal) });
 
         let execution_duration = execution_start.elapsed();
         self.metrics.record_block_execution(&output, execution_duration);
         self.metrics.record_block_execution_gas_bucket(output.result.gas_used, execution_duration);
         debug!(target: "engine::tree::payload_validator", elapsed = ?execution_duration, "Executed block");
 
-        Ok((output, senders, result_rx, built_bal))
-    }
-
-    /// Returns true when the BAL execute path should be used for this block.
-    // TODO: extend with stronger gating before enabling on mainnet:
-    //   - Fork check: `Amsterdam.active_at_timestamp(env.evm_env.timestamp)`. Today a BAL only
-    //     exists post-Amsterdam, so the BAL-presence check is a sufficient proxy. It is a proxy,
-    //     not a guarantee.
-    //   - Tx-count threshold (`bal_execute_path_min_tx_count`): below the parallelism break-even
-    //     point, provider setup and worker scheduling overhead can exceed the gain. Tune
-    //     empirically once workers are parallel; meaningless while the commit loop is sequential.
-    fn bal_path_eligible(&self, bal: Option<&DecodedBal>) -> Result<bool, InsertBlockErrorKind> {
-        let has_bal = bal.is_some();
-        let parallel_execution = has_bal && !self.config.disable_bal_parallel_execution();
-        if parallel_execution && self.config.disable_bal_parallel_state_root() {
-            return Err(InsertBlockErrorKind::Other(
-                "disabling parallel state root is impossible when parallel execution is enabled"
-                    .into(),
-            ));
-        }
-
-        Ok(parallel_execution)
-    }
-
-    /// Executes the block on the BAL path. Mirrors the return shape of [`Self::execute_block`]
-    /// so the dispatch site stays uniform.
-    ///
-    /// Inside, this:
-    /// 1. Creates a shared parent-state cache handle for provider-backed workers.
-    /// 2. Relies on BAL prewarm to stream state-root updates and optional state prefetches.
-    /// 3. Spawns the receipt-root task.
-    /// 4. Calls [`crate::tree::payload_processor::bal::execute_block`].
-    /// 5. Returns the rebuilt BAL for post-execution consensus validation, paired with the evm2
-    ///    representation the workers consumed.
-    #[instrument(level = "debug", target = "engine::tree::payload_validator", skip_all)]
-    #[expect(clippy::type_complexity)]
-    fn execute_block_bal<Tx, Err, MakeStateProvider, T>(
-        &self,
-        env: ExecutionEnv<Evm>,
-        input: &BlockOrPayload<T>,
-        handle: &PayloadHandle<Tx, Err, N::Receipt, EvmTypesFor<Evm>>,
-        make_state_provider: &MakeStateProvider,
-    ) -> Result<
-        (BlockExecutionOutput<N::Receipt>, Vec<Address>, ReceiptRootReceiver, Option<ExecutedBal>),
-        InsertBlockErrorKind,
-    >
-    where
-        Tx: ExecutableTxFor<Evm> + Send,
-        Err: core::error::Error + Send + Sync + 'static,
-        MakeStateProvider: Fn(bool) -> ProviderResult<EvmStateProviderBox> + Sync,
-        Evm: ConfigureEngineEvm<T::ExecutionData, Primitives = N>,
-        T: PayloadTypes<BuiltPayload: BuiltPayload<Primitives = N>>,
-        V: PayloadValidator<T, Block = N::Block>,
-    {
-        debug!(target: "engine::tree::payload_validator", "Executing block via BAL path");
-
-        let (receipt_tx, result_rx) = self.spawn_receipt_root_task(env.transaction_count);
-        let input_bal = env.decoded_bal.ok_or_else(|| {
-            InsertBlockErrorKind::Other("BAL execute path: no decoded BAL available".into())
-        })?;
-
-        let make_db = |fill_on_miss| {
-            let provider = make_state_provider(fill_on_miss)
-                .map_err(crate::tree::payload_processor::bal::BalExecutionError::Provider)?;
-            Ok(StateProviderDatabase::new(provider))
-        };
-        let execution_start = Instant::now();
-        // The execution context reads every sender, so recover them before execution starts and
-        // replay the recovered transactions to the workers.
-        let mut indexed = handle.clone_transaction_receiver().iter().collect::<Vec<_>>();
-        indexed.sort_unstable_by_key(|(index, _)| *index);
-        let mut recovered = Vec::with_capacity(indexed.len());
-        for (index, tx) in indexed {
-            let tx =
-                tx.map_err(|err| BlockExecutionError::from(BlockValidationError::other(err)))?;
-            recovered.push((index, tx));
-        }
-        let senders = recovered.iter().map(|(_, tx)| *tx.signer()).collect::<Vec<_>>();
-        let (recovered_tx, recovered_rx) = crossbeam_channel::unbounded();
-        for (index, tx) in recovered {
-            let _ = recovered_tx.send((index, Ok::<_, core::convert::Infallible>(tx)));
-        }
-        drop(recovered_tx);
-        let ctx = self
-            .execution_ctx_for(input, &senders)
-            .map_err(|e| InsertBlockErrorKind::Other(Box::new(e)))?;
-        let (output, senders, built_bal, received_bal_evm) =
-            crate::tree::payload_processor::bal::execute_block(
-                &self.runtime,
-                &self.evm_config,
-                &make_db,
-                input_bal,
-                env.evm_env,
-                ctx,
-                env.transaction_count,
-                recovered_rx,
-                receipt_tx,
-            )?;
-        let execution_duration = execution_start.elapsed();
-
-        self.metrics.record_block_execution(&output, execution_duration);
-        self.metrics.record_block_execution_gas_bucket(output.result.gas_used, execution_duration);
-        debug!(
-            target: "engine::tree::payload_validator",
-            elapsed = ?execution_duration,
-            "Executed block via BAL path",
-        );
-
-        // The received BAL was already converted to the evm2 form to drive the workers. Once the
-        // post-execution hash check against the rebuilt BAL passes, both have the same content, so
-        // the converted one can be reused instead of converting the rebuilt BAL again.
-        Ok((
-            output,
-            senders,
-            result_rx,
-            Some(ExecutedBal { alloy: built_bal, evm: received_bal_evm }),
-        ))
+        Ok((output, senders, result_rx))
     }
 
     fn spawn_receipt_root_task(
@@ -1360,13 +1190,12 @@ where
     /// The `hashed_state` handle wraps the background hashed post state computation.
     #[instrument(level = "debug", target = "engine::tree::payload_validator", skip_all)]
     fn validate_post_execution<T: PayloadTypes<BuiltPayload: BuiltPayload<Primitives = N>>>(
-        &mut self,
+        &self,
         block: &RecoveredBlock<N::Block>,
         parent_block: &SealedHeader<N::BlockHeader>,
         output: &BlockExecutionOutput<N::Receipt>,
         ctx: &mut TreeCtx<'_, N>,
         receipt_root_bloom: Option<ReceiptRootBloom>,
-        built_bal: Option<BlockAccessList>,
     ) -> Result<(), InsertBlockErrorKind>
     where
         V: PayloadValidator<T, Block = N::Block>,
@@ -1379,24 +1208,9 @@ where
         let _enter =
             debug_span!(target: "engine::tree::payload_validator", "validate_block_post_execution")
                 .entered();
-        let built_bal = built_bal.map(Bal::from);
-        let block_access_list_hash =
-            built_bal.as_ref().map(|bal| bal.compute_hash_with_buf(&mut self.bal_hash_buf));
-
-        let validation_result = built_bal
-            .as_ref()
-            .map(|bal| bal.validate_gas_limit(block.gas_limit()).map_err(ConsensusError::from))
-            .transpose()
-            .and_then(|_| {
-                self.consensus.validate_block_post_execution(
-                    block,
-                    output,
-                    receipt_root_bloom,
-                    block_access_list_hash,
-                )
-            });
-
-        if let Err(err) = validation_result {
+        if let Err(err) =
+            self.consensus.validate_block_post_execution(block, output, receipt_root_bloom, None)
+        {
             // call post-block hook
             self.on_invalid_block(parent_block, block, output, None, ctx.state_mut());
             return Err(err.into())
@@ -1414,17 +1228,13 @@ where
 
     /// Spawns transaction conversion and cache prewarming for payload validation.
     ///
-    /// State-root tasks are prepared before this method and can provide capabilities that
-    /// prewarm uses for BAL-derived authoritative updates or transaction-derived hints.
+    /// State-root tasks are prepared before this method and can provide a hint stream that
+    /// prewarm feeds with transaction-derived hints.
     #[instrument(
         level = "debug",
         target = "engine::tree::payload_validator",
         skip_all,
-        fields(
-            has_hint_stream = hint_stream.is_some(),
-            has_hashed_update_stream = hashed_update_stream.is_some(),
-            parallel_bal_execution
-        )
+        fields(has_hint_stream = hint_stream.is_some())
     )]
     fn spawn_payload_processor<T: ExecutableTxIterator<Evm>>(
         &self,
@@ -1432,8 +1242,6 @@ where
         txs: T,
         state_provider_factory: OverlayStateProviderFactory<P, N>,
         hint_stream: Option<StateRootHintStream>,
-        hashed_update_stream: Option<StateRootUpdateStream>,
-        parallel_bal_execution: bool,
     ) -> Result<
         PayloadHandle<
             impl ExecutableTxFor<Evm> + use<N, P, Evm, V, T>,
@@ -1449,8 +1257,6 @@ where
             txs,
             state_provider_factory,
             hint_stream,
-            hashed_update_stream,
-            parallel_bal_execution,
         );
 
         self.metrics.block_validation.spawn_payload_processor.record(start.elapsed().as_secs_f64());
@@ -2067,18 +1873,8 @@ impl<T: PayloadTypes> BlockOrPayload<T> {
         matches!(self, Self::Block(_))
     }
 
-    /// Returns the decoded block access list, if present and successfully decoded.
-    pub fn try_decoded_access_list(&self) -> Result<Option<DecodedBal>, alloy_rlp::Error> {
-        match self {
-            Self::Payload(payload) => payload
-                .block_access_list()
-                .map(|block_access_list| DecodedBal::from_rlp_bytes(block_access_list.clone()))
-                .transpose(),
-            Self::Block(block) => block.data().clone().map(DecodedBal::from_raw_bal).transpose(),
-        }
-    }
-
-    /// Returns whether execution must build a block access list.
+    /// Returns whether the payload carries a block access list sidecar or the block header
+    /// commits to one.
     pub fn has_block_access_list(&self) -> bool {
         match self {
             Self::Payload(payload) => payload.block_access_list().is_some(),
@@ -2129,12 +1925,4 @@ impl<T: PayloadTypes> BlockOrPayload<T> {
             Self::Block(block) => block.gas_limit(),
         }
     }
-}
-
-/// Block access list produced by executing a block.
-struct ExecutedBal {
-    /// Alloy form, only needed for the post-execution consensus checks (hash and gas limit).
-    alloy: BlockAccessList,
-    /// evm2 form, shared with the executed block so consumers can reuse it.
-    evm: Arc<EvmBal>,
 }

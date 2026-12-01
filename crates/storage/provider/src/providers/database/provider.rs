@@ -5128,6 +5128,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn unwind_restores_trie_nodes_masked_above_the_frontier() {
         let factory = create_test_provider_factory();
         let blocks = TestBlockBuilder::eth().get_executed_blocks(0..11).collect::<Vec<_>>();

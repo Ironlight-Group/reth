@@ -71,10 +71,10 @@ use reth_node_metrics::{
 };
 use reth_provider::{
     providers::{NodeTypesForProvider, ProviderNodeTypes, RocksDBProvider, StaticFileProvider},
-    BalStoreHandle, BlockHashReader, BlockNumReader, DBProvider, DatabaseProviderFactory,
-    MetadataProvider, MetadataWriter, ProviderError, ProviderFactory, ProviderResult,
-    RocksDBBalStore, RocksDBProviderFactory, StageCheckpointReader, StaticFileProviderBuilder,
-    StaticFileProviderFactory, StorageSettingsCache,
+    BlockHashReader, BlockNumReader, DBProvider, DatabaseProviderFactory, MetadataProvider,
+    MetadataWriter, ProviderError, ProviderFactory, ProviderResult, RocksDBProviderFactory,
+    StageCheckpointReader, StaticFileProviderBuilder, StaticFileProviderFactory,
+    StorageSettingsCache,
 };
 use reth_prune::{PruneMode, PruneModes, PrunerBuilder};
 use reth_rpc_builder::config::RethRpcServerConfig;
@@ -545,19 +545,6 @@ where
                 .build()?
         };
 
-        let bal_store = self
-            .node_config()
-            .db
-            .balstore_cache_size
-            .map(|distance| {
-                RocksDBBalStore::with_buffer_retention_distance(rocksdb_provider.clone(), distance)
-            })
-            .unwrap_or_else(|| RocksDBBalStore::new(rocksdb_provider.clone()))
-            .with_bodies_prune_mode(
-                prune_config.segments.bodies_history,
-                prune_config.minimum_pruning_distance,
-            );
-        let bal_store = BalStoreHandle::new(bal_store);
         let factory = ProviderFactory::new(
             self.right().clone(),
             self.chain_spec(),
@@ -567,8 +554,7 @@ where
             self.task_executor().clone(),
         )?
         .with_prune_modes(prune_config.segments)
-        .with_minimum_pruning_distance(prune_config.minimum_pruning_distance)
-        .with_bal_store(bal_store);
+        .with_minimum_pruning_distance(prune_config.minimum_pruning_distance);
 
         recover(&factory)?;
 

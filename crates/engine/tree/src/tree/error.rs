@@ -1,11 +1,10 @@
 //! Internal errors for the tree module.
 
-use crate::tree::payload_processor::bal::BalExecutionError;
 use alloy_consensus::BlockHeader;
 use reth_consensus::ConsensusError;
 pub use reth_engine_primitives::{
-    BlockAccessListDecodeError, InsertBlockErrorKind, InsertBlockFatalError,
-    InsertBlockProcessingError, InsertBlockValidationError,
+    InsertBlockErrorKind, InsertBlockFatalError, InsertBlockProcessingError,
+    InsertBlockValidationError,
 };
 use reth_errors::ProviderError;
 use reth_payload_primitives::NewPayloadError;
@@ -108,18 +107,6 @@ impl<B: Block> InsertBlockError<B> {
 impl<B: Block> std::fmt::Debug for InsertBlockError<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(&self.inner, f)
-    }
-}
-
-impl From<BalExecutionError> for InsertBlockErrorKind {
-    fn from(e: BalExecutionError) -> Self {
-        match e {
-            BalExecutionError::Consensus(inner) => Self::Consensus(inner),
-            BalExecutionError::BlockAccessListDecode(inner) => Self::BlockAccessListDecode(inner),
-            BalExecutionError::Execution(inner) => Self::Execution(inner),
-            BalExecutionError::Provider(inner) => Self::Provider(inner),
-            BalExecutionError::Other(inner) => Self::Other(inner),
-        }
     }
 }
 

@@ -394,6 +394,7 @@ async fn invalid_transaction_is_invalid_payload() -> eyre::Result<()> {
 /// Tests that `engine_newPayloadV5` returns `INVALID` with no latest valid hash for undecodable
 /// block access list bytes.
 #[tokio::test]
+#[ignore = "this fork does not validate block access lists (user, 2026-11-30)"]
 async fn undecodable_bal_is_invalid_payload() -> eyre::Result<()> {
     reth_tracing::init_test_tracing();
 

@@ -407,6 +407,7 @@ mod tests {
 
     /// Builds hashed state from a bundle and checks the known state root.
     #[test]
+    #[ignore = "inert trie hashes accounts by address, storage by account id; rbc-chain computes no state root"]
     fn from_bundle_state_with_rayon() {
         let address1 = Address::with_last_byte(1);
         let address2 = Address::with_last_byte(2);

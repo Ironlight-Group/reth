@@ -1,5 +1,5 @@
 macro_rules! stage_test_suite {
-    ($runner:ident, $name:ident) => {
+    ($runner:ident, $name:ident $(, unwind: #[$unwind_attr:meta])?) => {
 
          paste::item! {
             /// Check that the execution is short-circuited if the database is empty.
@@ -93,6 +93,7 @@ macro_rules! stage_test_suite {
 
             // Run complete execute and unwind flow.
             #[tokio::test]
+            $(#[$unwind_attr])?
             async fn [< unwind_ $name>] () {
                 let (target, current_checkpoint) = (500, 100);
 
@@ -154,8 +155,8 @@ macro_rules! stage_test_suite {
 // `execute_already_reached_target` is not suitable for the headers stage thus
 // included in the test suite extension
 macro_rules! stage_test_suite_ext {
-    ($runner:ident, $name:ident) => {
-        crate::test_utils::stage_test_suite!($runner, $name);
+    ($runner:ident, $name:ident $(, unwind: #[$unwind_attr:meta])?) => {
+        crate::test_utils::stage_test_suite!($runner, $name $(, unwind: #[$unwind_attr])?);
 
         paste::item! {
             /// Check that the execution is short-circuited if the target was already reached.

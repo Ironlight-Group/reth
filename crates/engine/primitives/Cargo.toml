@@ -42,7 +42,6 @@ tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 alloy-primitives = { workspace = true, features = ["getrandom"] }
-alloy-rlp.workspace = true
 
 [features]
 default = ["std"]
@@ -66,5 +65,4 @@ std = [
     "thiserror/std",
     "tracing/std",
     "reth-evm?/std",
-    "alloy-rlp/std",
 ]

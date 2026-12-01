@@ -38,13 +38,11 @@ use std::{
     ops::Not,
     sync::{
         atomic::{AtomicBool, AtomicUsize},
-        mpsc, Arc, OnceLock,
+        mpsc, Arc,
     },
 };
 use tracing::{debug, debug_span, instrument, trace, trace_span, warn, Span};
 
-pub mod bal;
-pub mod bal_prewarm_pool;
 pub mod prewarm;
 pub mod receipt_root_task;
 pub(crate) mod reuse;
@@ -107,16 +105,8 @@ where
     precompile_cache_disabled: bool,
     /// Precompile cache map.
     precompile_cache_map: PrecompileCacheMap<SpecFor<Evm>>,
-    /// Whether to disable BAL-driven parallel state root computation.
-    /// Only valid when BAL parallel execution is also disabled.
-    disable_bal_parallel_state_root: bool,
-    /// Whether BAL state prefetching during prewarm is disabled.
-    disable_bal_batch_io: bool,
     /// Whether block execution may reuse transaction prewarming results.
     reuse_prewarm_results: bool,
-    /// Dedicated blocking pool for warming the BAL read-set, created lazily on the first BAL block
-    /// (see [`Self::bal_prewarm_pool`]). Its threads exit when the processor is dropped.
-    bal_prewarm_pool: OnceLock<Arc<bal_prewarm_pool::BalPrewarmPool>>,
 }
 
 impl<Evm> PayloadProcessor<Evm>
@@ -143,21 +133,8 @@ where
                 .then(|| CachedStateMetrics::zeroed(CachedStateMetricsSource::Engine)),
             cache_state_metrics: (!config.disable_cache_metrics())
                 .then(CachedStateCacheMetrics::default),
-            disable_bal_parallel_state_root: config.disable_bal_parallel_state_root(),
-            disable_bal_batch_io: config.disable_bal_batch_io(),
             reuse_prewarm_results: config.prewarm_reuse(),
-            bal_prewarm_pool: OnceLock::new(),
         }
-    }
-
-    /// Returns the dedicated BAL read-set prewarm pool, spawning its blocking worker threads on
-    /// first use (only the BAL parallel execution path calls this).
-    fn bal_prewarm_pool(&self) -> Arc<bal_prewarm_pool::BalPrewarmPool> {
-        self.bal_prewarm_pool
-            .get_or_init(|| {
-                bal_prewarm_pool::BalPrewarmPool::new(bal_prewarm_pool::DEFAULT_BAL_PREWARM_THREADS)
-            })
-            .clone()
     }
 
     /// Returns the shared execution cache handle used for engine backpressure.
@@ -179,8 +156,6 @@ where
         transactions: I,
         state_provider_factory: OverlayStateProviderFactory<P, Evm::Primitives>,
         hint_stream: Option<StateRootHintStream>,
-        hashed_update_stream: Option<StateRootUpdateStream>,
-        parallel_bal_execution: bool,
     ) -> IteratorPayloadHandle<Evm, I>
     where
         P: DatabaseProviderFactory + Clone + 'static,
@@ -193,22 +168,11 @@ where
             + HistoryReader
             + 'static,
     {
-        let prewarm_transactions =
-            self.prewarms_transactions(env.transaction_count, parallel_bal_execution);
-        let (prewarm_rx, execution_rx) = self.spawn_tx_iterator(
-            transactions,
-            env.transaction_count,
-            parallel_bal_execution,
-            prewarm_transactions,
-        );
-        let prewarm_handle = self.spawn_caching_with(
-            env,
-            prewarm_rx,
-            state_provider_factory,
-            hint_stream,
-            hashed_update_stream,
-            parallel_bal_execution,
-        );
+        let prewarm_transactions = self.prewarms_transactions(env.transaction_count);
+        let (prewarm_rx, execution_rx) =
+            self.spawn_tx_iterator(transactions, env.transaction_count, prewarm_transactions);
+        let prewarm_handle =
+            self.spawn_caching_with(env, prewarm_rx, state_provider_factory, hint_stream);
         PayloadHandle { prewarm_handle, transactions: execution_rx, _span: Span::current() }
     }
 
@@ -218,14 +182,8 @@ where
     /// This is the only place the decision is made: the tx iterator uses it to skip creating the
     /// prewarm channel and cloning every transaction into it, and the resulting `Option` receiver
     /// then selects the mode, so the two cannot disagree.
-    const fn prewarms_transactions(
-        &self,
-        transaction_count: usize,
-        parallel_bal_execution: bool,
-    ) -> bool {
-        !parallel_bal_execution &&
-            !self.disable_transaction_prewarming &&
-            transaction_count >= SMALL_BLOCK_TX_THRESHOLD
+    const fn prewarms_transactions(&self, transaction_count: usize) -> bool {
+        !self.disable_transaction_prewarming && transaction_count >= SMALL_BLOCK_TX_THRESHOLD
     }
 
     /// Transaction count threshold below which sequential conversion is used.
@@ -245,17 +203,15 @@ where
     /// waiting for rayon scheduling.
     const PARALLEL_PREFETCH_COUNT: usize = 4;
 
-    /// Size of the first parallel tx batch in non-BAL path.
+    /// Size of the first parallel tx batch.
     const FIRST_PARALLEL_TX_WINDOW_SIZE: usize = 64;
 
     /// Spawns a task advancing transaction env iterator and streaming updates through a channel.
     ///
     /// For blocks with fewer than [`Self::SMALL_BLOCK_TX_THRESHOLD`] transactions, uses
     /// sequential iteration to avoid rayon overhead. For larger blocks, uses rayon parallel
-    /// iteration to convert transactions in parallel while streaming results to execution.
-    ///
-    /// When `parallel_bal_execution` is disabled, preserves the original transaction order.
-    /// Otherwise, streams results as they become available.
+    /// iteration to convert transactions in parallel while streaming results to execution. Both
+    /// paths preserve the original transaction order.
     ///
     /// The prewarm channel is only created when `prewarm_transactions` is set, see
     /// [`Self::prewarms_transactions`]; otherwise no transaction is cloned into it.
@@ -264,7 +220,6 @@ where
         &self,
         transactions: I,
         transaction_count: usize,
-        parallel_bal_execution: bool,
         prewarm_transactions: bool,
     ) -> (Option<IteratorPrewarmTxReceiver<Evm, I>>, IteratorExecuteTxReceiver<Evm, I>) {
         let (prewarm_tx, prewarm_rx) =
@@ -302,38 +257,6 @@ where
                 let _parent = parent_span.enter();
                 let _span = debug_span!(target: "engine::tree::payload_processor", "tx_iterator", transaction_count).entered();
                 let (transactions, convert) = transactions.into_parts();
-                if parallel_bal_execution {
-                    // With BALs, we don't care about the order of transactions in execution and
-                    // prewarming, so we don't have to use `for_each_ordered_in`.
-                    let parent_span = Span::current();
-                    executor.cpu_pool().install(|| {
-                        let _parent = parent_span.enter();
-                        let span = debug_span!(target: "engine::tree::payload_processor", "convert_transactions").or_current();
-                        let _entered = span.enter();
-                        let _ = transactions
-                            .into_par_iter()
-                            .enumerate()
-                            // Feed the ordered commit loop before recovering distant transactions.
-                            .by_exponential_blocks()
-                            .try_for_each(|(idx, tx)| {
-                                let _parent = span.enter();
-                                let _span = trace_span!(target: "engine::tree::payload_processor", "convert_transaction", idx).entered();
-                                let tx = convert.convert(tx).map(WithTxEnv::new);
-                                if let (Some(prewarm_tx), Ok(tx)) = (&prewarm_tx, &tx) {
-                                    let _ = prewarm_tx.send((idx, tx.clone()));
-                                }
-                                let disconnected = execute_tx.send((idx, tx)).is_err();
-                                trace!(target: "engine::tree::payload_processor", idx, "yielded transaction");
-                                // Recovery failures are adjudicated in transaction order by
-                                // the BAL commit loop. Earlier slots may still be unconverted.
-                                if disconnected {
-                                    Err(())
-                                } else {
-                                    Ok(())
-                                }
-                            });
-                    });
-                } else {
                     // To avoid a ~1ms stall waiting for rayon to schedule index 0, the first
                     // few transactions are recovered sequentially and sent immediately before
                     // entering the parallel iterator for the remainder.
@@ -355,7 +278,7 @@ where
 
                     let mut batch_size = Self::FIRST_PARALLEL_TX_WINDOW_SIZE;
 
-                    // Without BALs, we need to preserve the initial order of transactions.
+                    // Preserve the initial order of transactions.
                     // Process exponentially increasing windows to make sure that first transactions are prioritized.
                     let parent_span = Span::current();
                     executor.cpu_pool().install(move || {
@@ -396,7 +319,6 @@ where
                             }
                         }
                     });
-                }
             });
         }
 
@@ -404,10 +326,6 @@ where
     }
 
     /// Spawn prewarming optionally wired to the sparse trie task for target updates.
-    ///
-    /// `parallel_bal_execution` is true when the BAL execute path will execute this block. In
-    /// that case prewarm runs in BAL mode: it streams BAL-derived sparse-trie updates and,
-    /// unless `disable_bal_batch_io` is set, prefetches BAL-declared state into the shared cache.
     #[instrument(level = "debug", target = "engine::tree::payload_processor", skip_all)]
     fn spawn_caching_with<P>(
         &self,
@@ -417,8 +335,6 @@ where
         >,
         state_provider_factory: OverlayStateProviderFactory<P, Evm::Primitives>,
         hint_stream: Option<StateRootHintStream>,
-        hashed_update_stream: Option<StateRootUpdateStream>,
-        parallel_bal_execution: bool,
     ) -> CacheTaskHandle<<Evm::Primitives as NodePrimitives>::Receipt, EvmTypesFor<Evm>>
     where
         P: DatabaseProviderFactory + Clone + 'static,
@@ -433,12 +349,7 @@ where
     {
         // Each mode carries the capability its producers use; the rest is dropped here, so
         // unused capabilities do not keep the state-root task's update channel open.
-        let mode = if parallel_bal_execution {
-            PrewarmMode::BlockAccessList {
-                bal: env.decoded_bal.clone().expect("BAL dispatch implies decoded BAL"),
-                updates: hashed_update_stream,
-            }
-        } else if let Some(pending) = transactions {
+        let mode = if let Some(pending) = transactions {
             PrewarmMode::Transactions { pending, hints: hint_stream }
         } else {
             PrewarmMode::Skipped
@@ -447,11 +358,9 @@ where
             self.disable_state_cache.not().then(|| self.cache_for(env.parent_hash)).flatten();
 
         // Reused results replace whole transaction executions, which is only equivalent for
-        // configurations that opt in, without block access lists and EIP-8037 multidimensional
-        // block gas.
+        // configurations that opt in, without EIP-8037 multidimensional block gas.
         let prewarm_results = (self.reuse_prewarm_results &&
             matches!(mode, PrewarmMode::Transactions { .. }) &&
-            env.decoded_bal.is_none() &&
             cfg_reuses_prewarm_results(env.evm_env.version()) &&
             self.evm_config.reuses_prewarm_results())
         .then(|| Arc::new(PrewarmResults::new(env.transaction_count)));
@@ -463,7 +372,6 @@ where
             evm_config: self.evm_config.clone(),
             saved_cache: saved_cache.clone(),
             provider: state_provider_factory,
-            bal_prewarm_pool: parallel_bal_execution.then(|| self.bal_prewarm_pool()),
             metrics: PrewarmMetrics::default(),
             cache_metrics: self.cache_metrics.clone(),
             cache_state_metrics: self.cache_state_metrics.clone(),
@@ -471,8 +379,6 @@ where
             executed_tx_index: Arc::clone(&executed_tx_index),
             precompile_cache_disabled: self.precompile_cache_disabled,
             precompile_cache_map: self.precompile_cache_map.clone(),
-            disable_bal_parallel_state_root: self.disable_bal_parallel_state_root,
-            disable_bal_batch_io: self.disable_bal_batch_io,
             prewarm_results: prewarm_results.clone(),
         };
 
@@ -751,10 +657,7 @@ mod tests {
     use alloy_eips::eip1898::{BlockNumHash, BlockWithParent};
     use alloy_primitives::{Address, B256, U256};
     use evm2::evm::AccountInfo;
-    use proptest::{
-        prelude::any,
-        test_runner::{Config, TestRunner},
-    };
+    use proptest::test_runner::{Config, TestRunner};
     use reth_chainspec::ChainSpec;
     use reth_evm_ethereum::EthEvmConfig;
     use reth_execution_cache::CachedStatus;
@@ -797,12 +700,11 @@ mod tests {
 
     #[test]
     fn transaction_conversion_preserves_results() {
-        for (count, bal) in [(10, false), (200, false), (200, true)] {
+        for count in [10, 200] {
             let processor = test_processor();
             let (prewarm, receiver) = processor.spawn_tx_iterator(
                 ((0..count).collect::<Vec<_>>(), |_| Ok::<_, std::io::Error>(converted_tx())),
                 count,
-                bal,
                 true,
             );
             let mut indices = Vec::new();
@@ -811,9 +713,6 @@ mod tests {
                 assert!(tx.is_ok());
                 indices.push(idx);
             }
-            if bal {
-                indices.sort_unstable();
-            }
             assert_eq!(indices, (0..count).collect::<Vec<_>>());
             assert_eq!(prewarm.unwrap().iter().count(), count);
         }
@@ -821,9 +720,7 @@ mod tests {
 
     #[test]
     fn transaction_conversion_stops_on_error() {
-        for (count, bal, fail_at) in
-            [(10, false, 0), (10, true, 0), (200, false, 0), (200, false, 4), (200, false, 20)]
-        {
+        for (count, fail_at) in [(10, 0), (200, 0), (200, 4), (200, 20)] {
             let processor = test_processor();
             let (_, receiver) = processor.spawn_tx_iterator(
                 ((0..count).collect::<Vec<_>>(), move |idx| {
@@ -834,7 +731,6 @@ mod tests {
                     }
                 }),
                 count,
-                bal,
                 false,
             );
             let mut results = Vec::new();
@@ -845,46 +741,15 @@ mod tests {
                     Err(err) => panic!("conversion did not terminate: {err}"),
                 }
             }
-            assert!(results.iter().any(|(_, tx)| tx.is_err()));
             assert!(results.len() < count);
-            if !bal {
-                assert_eq!(results.len(), fail_at + 1);
-                assert!(results.last().unwrap().1.is_err());
-            }
+            assert_eq!(results.len(), fail_at + 1);
+            assert!(results.last().unwrap().1.is_err());
         }
-    }
-
-    #[test]
-    fn bal_transaction_conversion_preserves_all_error_slots() {
-        let count = 200;
-        let processor = test_processor();
-        let (_, receiver) = processor.spawn_tx_iterator(
-            ((0..count).collect::<Vec<_>>(), |idx| {
-                if idx % 3 == 0 {
-                    Err(std::io::Error::other("invalid transaction"))
-                } else {
-                    Ok(converted_tx())
-                }
-            }),
-            count,
-            true,
-            false,
-        );
-        let mut indices = Vec::new();
-        for _ in 0..count {
-            let (idx, tx) = receiver.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-            assert_eq!(tx.is_err(), idx % 3 == 0);
-            indices.push(idx);
-        }
-        indices.sort_unstable();
-        assert_eq!(indices, (0..count).collect::<Vec<_>>());
     }
 
     #[test]
     fn dropping_payload_handle_stops_transaction_conversion() {
-        for (count, bal, pause_at) in
-            [(10, false, 0), (1000, false, 0), (1000, false, 4), (1000, true, 0)]
-        {
+        for (count, pause_at) in [(10, 0), (1000, 0), (1000, 4)] {
             let processor = test_processor();
             let calls = Arc::new(super::AtomicUsize::new(0));
             let converted = calls.clone();
@@ -900,7 +765,6 @@ mod tests {
                     Ok::<_, std::io::Error>(converted_tx())
                 }),
                 count,
-                bal,
                 false,
             );
             let handle = super::PayloadHandle {
@@ -1247,15 +1111,13 @@ mod tests {
         let processor = test_processor();
 
         // Exercise both sides of the sequential cutoff and the first parallel window, as well
-        // as randomly sized blocks. BAL execution bypasses the sequential prefetch/windowing.
+        // as randomly sized blocks.
         for count in [0, 1, 29, 30, 68, 69] {
-            for bal in [false, true] {
-                assert_conversion_spans(&processor, count, bal, level);
-            }
+            assert_conversion_spans(&processor, count, level);
         }
         TestRunner::new(Config::with_cases(32))
-            .run(&(0..200usize, any::<bool>()), |(count, bal)| {
-                assert_conversion_spans(&processor, count, bal, level);
+            .run(&(0..200usize), |count| {
+                assert_conversion_spans(&processor, count, level);
                 Ok(())
             })
             .unwrap();
@@ -1264,7 +1126,6 @@ mod tests {
     fn assert_conversion_spans(
         processor: &PayloadProcessor<EthEvmConfig>,
         count: usize,
-        bal: bool,
         level: LevelFilter,
     ) {
         let request = tracing::info_span!(parent: None, "request");
@@ -1278,7 +1139,6 @@ mod tests {
                 Ok::<_, std::io::Error>(converted_tx())
             }),
             count,
-            bal,
             false,
         );
         let mut indices = Vec::new();
@@ -1291,9 +1151,6 @@ mod tests {
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
                 Err(err) => panic!("conversion did not terminate: {err}"),
             }
-        }
-        if bal {
-            indices.sort_unstable();
         }
         assert_eq!(indices, (0..count).collect::<Vec<_>>());
         let observed = observed.lock().unwrap();
@@ -1318,7 +1175,7 @@ mod tests {
             if level >= LevelFilter::DEBUG {
                 expected.push("spawn_tx_iterator");
                 expected.push("tx_iterator");
-                if count >= 30 && (bal || *idx >= 4) {
+                if count >= 30 && *idx >= 4 {
                     expected.push("convert_transactions");
                 }
             }

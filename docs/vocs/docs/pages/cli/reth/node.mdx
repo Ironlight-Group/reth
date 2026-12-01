@@ -578,14 +578,6 @@ RPC State Cache:
 
           [default: 1h]
 
-      --rpc-cache.cache-computed-bals
-          Cache block access lists computed by RPC requests for transaction tracing
-
-      --rpc-cache.prewarm-bals[=<BLOCKS>]
-          Replay new canonical blocks to cache block access lists until native BAL support.
-
-          Optionally replay the latest BLOCKS blocks sequentially on startup. Without a count, only new blocks are prewarmed. Implies --rpc-cache.cache-computed-bals. Prewarming stops when a canonical block with a block access list hash is received.
-
       --rpc-cache.max-concurrent-db-requests <MAX_CONCURRENT_DB_REQUESTS>
           Max number of concurrent database requests
 
@@ -918,9 +910,6 @@ Database:
 
           Controls the size of the in-memory LRU cache for decompressed `RocksDB` blocks. A larger cache reduces repeated decompression of hot blocks, improving read performance for history lookups.
 
-      --db.balstore-cache-size <BALSTORE_CACHE_SIZE>
-          Number of recent blocks to keep in the in-memory BAL store cache
-
       --db.disable-metrics
           Disable built-in database metrics
 
@@ -1197,15 +1186,6 @@ Engine:
           Suppress persistence while building a payload.
 
           When enabled, persistence cycles are deferred while a payload build is active. Useful on chains with short block times where persistence I/O can interfere with block building latency.
-
-      --engine.disable-bal-parallel-execution
-          Disable BAL (Block Access List, EIP-7928) based parallel execution
-
-      --engine.disable-bal-parallel-state-root
-          Disable BAL-driven parallel state root computation. This is only valid together with `--engine.disable-bal-parallel-execution`
-
-      --engine.disable-bal-batch-io
-          Disable BAL (Block Access List) storage prefetch IO during prewarming. When set, BAL storage slots are not read into the execution cache
 
       --engine.prewarm-reuse
           Reuse transaction prewarming results during block execution instead of executing transactions again when their prewarm reads are still valid
