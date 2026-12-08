@@ -1013,14 +1013,25 @@ where
                 if let Some(mut state_hook) = state_hook {
                     executor.set_state_hook(move |state| state_hook.on_state(state));
                 }
-                let senders = self.execute_transactions(
-                    &mut executor,
-                    transaction_count,
-                    recovered.into_iter().map(Ok::<_, core::convert::Infallible>),
-                    &receipt_tx,
-                    &executed_tx_index,
-                    prewarm_results.as_deref(),
-                )?;
+                let senders = match prewarm_results.as_deref() {
+                    Some(results) => self.execute_transactions(
+                        &mut executor,
+                        transaction_count,
+                        recovered.into_iter().map(Ok::<_, core::convert::Infallible>),
+                        &receipt_tx,
+                        &executed_tx_index,
+                        Some(results),
+                    )?,
+                    None => {
+                        self.execute_waves(
+                            &mut executor,
+                            recovered,
+                            &receipt_tx,
+                            &executed_tx_index,
+                        )?;
+                        recovered_senders.clone()
+                    }
+                };
 
                 let post_exec_start = Instant::now();
                 let output = executor.finish()?;
@@ -1151,6 +1162,55 @@ where
             self.metrics.prewarm_reuse.record(reuse_stats);
         }
         Ok(senders)
+    }
+
+    /// Executes transactions a wave at a time, sending each wave's receipts to the receipt root
+    /// task when the wave ends.
+    ///
+    /// The executor names each wave's length. The first error of a wave fails the block.
+    fn execute_waves<Tx: ExecutableTxFor<Evm>>(
+        &self,
+        executor: &mut BlockExecutorFor<'_, Evm>,
+        transactions: Vec<Tx>,
+        receipt_tx: &ReceiptRootSender<N>,
+        executed_tx_index: &AtomicUsize,
+    ) -> Result<(), BlockExecutionError> {
+        let pre_exec_start = Instant::now();
+        debug_span!(target: "engine::tree", "pre_execution")
+            .in_scope(|| executor.apply_pre_execution_changes())?;
+        self.metrics.record_pre_execution(pre_exec_start.elapsed());
+
+        let _exec_span = debug_span!(target: "engine::tree", "execution").entered();
+        let mut transactions = transactions.into_iter().peekable();
+        let mut executed = 0;
+        let mut sent = 0;
+        while transactions.peek().is_some() {
+            let _enter = tracing::enabled!(target: "engine::tree", Level::TRACE).then(|| {
+                tracing::trace_span!(target: "engine::tree", "execute wave", tx_index = executed)
+                    .entered()
+            });
+
+            let wave_start = Instant::now();
+            let wave = transactions.by_ref().take(executor.next_wave_len().get());
+            let results = executor.execute_wave(wave, None);
+            executed += results.len();
+            for (_, result) in results {
+                result?;
+            }
+            self.metrics.record_transaction_execution(wave_start.elapsed());
+
+            // advance the shared counter so prewarm workers skip already-executed txs
+            executed_tx_index.store(executed, Ordering::Relaxed);
+
+            // Send by receipt count: a transaction may append no receipt until finalization.
+            for (index, receipt) in executor.receipts().iter().enumerate().skip(sent) {
+                receipt_tx
+                    .send(IndexedReceipt::new(index, receipt.clone()))
+                    .map_err(|_| BlockExecutionError::msg("receipt root task closed"))?;
+            }
+            sent = executor.receipts().len();
+        }
+        Ok(())
     }
 
     /// Commits the prewarm result of the transaction at `index` instead of executing it, if the
