@@ -645,46 +645,54 @@ where
         //
         // The second parameter `instrument_state_provider` controls whether we should
         // instrument the state provider with metrics.
-        let make_state_provider = |fill_on_miss: bool| -> ProviderResult<EvmStateProviderBox> {
-            let provider = state_provider_factory.database_provider_ro()?.into_evm_state_provider();
-            let provider: EvmStateProviderBox =
-                if let Some((caches, cache_metrics)) = &execution_cache {
-                    let fill_mode = if fill_on_miss {
-                        CacheFillMode::FillOnMiss
-                    } else {
-                        CacheFillMode::LookupOnly
-                    };
-                    Box::new(
-                        CachedStateProvider::new_with_mode(
-                            provider,
-                            caches.clone(),
-                            fill_mode,
-                            cache_metrics.clone(),
-                            cache_stats.clone(),
+        // The executor may keep the factory, so the closure owns what it reads.
+        let make_state_provider = {
+            let state_provider_factory = state_provider_factory.clone();
+            let cache_stats = cache_stats.clone();
+            let state_provider_stats = state_provider_stats.clone();
+            let state_provider_metrics = state_provider_metrics.clone();
+            move |fill_on_miss: bool| -> ProviderResult<EvmStateProviderBox> {
+                let provider =
+                    state_provider_factory.database_provider_ro()?.into_evm_state_provider();
+                let provider: EvmStateProviderBox =
+                    if let Some((caches, cache_metrics)) = &execution_cache {
+                        let fill_mode = if fill_on_miss {
+                            CacheFillMode::FillOnMiss
+                        } else {
+                            CacheFillMode::LookupOnly
+                        };
+                        Box::new(
+                            CachedStateProvider::new_with_mode(
+                                provider,
+                                caches.clone(),
+                                fill_mode,
+                                cache_metrics.clone(),
+                                cache_stats.clone(),
+                            )
+                            .with_txpool_snapshot(txpool_snapshot.clone()),
                         )
-                        .with_txpool_snapshot(txpool_snapshot.clone()),
-                    )
+                    } else {
+                        Box::new(provider)
+                    };
+
+                let provider: EvmStateProviderBox = if instrument_state_provider {
+                    let stats = state_provider_stats
+                        .as_ref()
+                        .expect("instrumented state provider requires shared stats");
+                    let metrics = state_provider_metrics
+                        .as_ref()
+                        .expect("instrumented state provider requires metrics");
+                    Box::new(InstrumentedStateProvider::with_stats(
+                        provider,
+                        metrics.clone(),
+                        Arc::clone(stats),
+                    ))
                 } else {
-                    Box::new(provider)
+                    provider
                 };
 
-            let provider: EvmStateProviderBox = if instrument_state_provider {
-                let stats = state_provider_stats
-                    .as_ref()
-                    .expect("instrumented state provider requires shared stats");
-                let metrics = state_provider_metrics
-                    .as_ref()
-                    .expect("instrumented state provider requires metrics");
-                Box::new(InstrumentedStateProvider::with_stats(
-                    provider,
-                    metrics.clone(),
-                    Arc::clone(stats),
-                ))
-            } else {
-                provider
-            };
-
-            Ok(provider)
+                Ok(provider)
+            }
         };
 
         // Execute the block and handle any execution errors.
@@ -692,9 +700,14 @@ where
         // as transactions complete, allowing parallel computation during execution.
         let execute_block_start = Instant::now();
         let execution_result = match make_state_provider(false) {
-            Ok(state_provider) => {
-                self.execute_block(state_provider, env, &input, &mut handle, execution_state_hook)
-            }
+            Ok(state_provider) => self.execute_block(
+                state_provider,
+                move || make_state_provider(false),
+                env,
+                &input,
+                &mut handle,
+                execution_state_hook,
+            ),
             Err(err) => Err(err.into()),
         };
         let execution_duration = execute_block_start.elapsed();
@@ -962,6 +975,7 @@ where
     fn execute_block<S, Err, T>(
         &self,
         state_provider: S,
+        provider_factory: impl Fn() -> ProviderResult<EvmStateProviderBox> + Send + Sync + 'static,
         env: ExecutionEnv<Evm>,
         input: &BlockOrPayload<T>,
         handle: &mut PayloadHandle<impl ExecutableTxFor<Evm>, Err, N::Receipt, EvmTypesFor<Evm>>,
@@ -1013,6 +1027,7 @@ where
                 if let Some(mut state_hook) = state_hook {
                     executor.set_state_hook(move |state| state_hook.on_state(state));
                 }
+                executor.set_provider_factory(provider_factory);
                 let senders = match prewarm_results.as_deref() {
                     Some(results) => self.execute_transactions(
                         &mut executor,
