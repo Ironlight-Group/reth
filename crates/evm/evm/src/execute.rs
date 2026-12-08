@@ -14,14 +14,15 @@ use alloy_eips::{
     eip2930::AccessList,
 };
 use alloy_primitives::{Address, B256};
-use core::fmt::Debug;
+use core::{fmt::Debug, num::NonZeroUsize};
 use evm2::interpreter::{Interpreter, Message, MessageResult};
 use reth_execution_types::{BlockExecutionResult, StateUpdate};
 use reth_primitives_traits::{
     Block, HeaderTy, NodePrimitives, ReceiptTy, RecoveredBlock, SealedHeader, SignedTransaction,
     TxTy,
 };
-use reth_storage_api::StateProvider;
+use reth_storage_api::{EvmStateProviderBox, StateProvider};
+use reth_storage_errors::provider::ProviderResult;
 use reth_trie_common::{bundle_state::BundleState, updates::TrieUpdates, HashedPostState};
 
 #[cfg(feature = "std")]
@@ -491,6 +492,63 @@ pub trait BlockExecutor: Sized {
         transaction: impl ExecutorTx<Self>,
     ) -> Result<GasOutput, BlockExecutionError> {
         self.execute_transaction_with_result_closure(transaction, |_| {})
+    }
+
+    /// Returns how many of the block's next transactions make its next wave, which is what the
+    /// next [`Self::execute_wave`] call takes.
+    ///
+    /// Callers ask after [`Self::apply_pre_execution_changes`] and after each wave. The default
+    /// is one transaction per wave.
+    fn next_wave_len(&self) -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
+    /// Executes and commits one wave: transactions the executor may run in any order, with
+    /// results as if they ran in the order of `txs`.
+    ///
+    /// Returns one `(index, result)` pair per transaction it ran, in the order of `txs`, where
+    /// `index` is the transaction's position in `txs`. An `Ok` transaction is committed and has
+    /// its receipt. An `Err` transaction changed nothing.
+    ///
+    /// `stop(executor, index)` returns whether to leave `txs[index]` out, given the executor as
+    /// committed so far. It is called on the calling thread before the transaction is
+    /// committed, and may be called more than once for an index. A transaction left out has no
+    /// pair and changed nothing. With `stop`, the wave runs past an error. With `None`, nothing
+    /// is left out and the pairs end at the first error.
+    ///
+    /// The default runs `txs` in order with [`Self::execute_transaction`].
+    #[expect(clippy::type_complexity)]
+    fn execute_wave(
+        &mut self,
+        txs: impl IntoIterator<Item = impl ExecutorTx<Self>>,
+        mut stop: Option<&mut dyn FnMut(&Self, usize) -> bool>,
+    ) -> Vec<(usize, Result<GasOutput, BlockExecutionError>)> {
+        let mut results = Vec::new();
+        for (index, tx) in txs.into_iter().enumerate() {
+            if let Some(stop) = &mut stop &&
+                stop(self, index)
+            {
+                continue
+            }
+            let result = self.execute_transaction(tx);
+            let failed = result.is_err();
+            results.push((index, result));
+            if failed && stop.is_none() {
+                break
+            }
+        }
+        results
+    }
+
+    /// Offers a way to open more state providers at the state the executor's database reads,
+    /// for an executor that reads through several at once.
+    ///
+    /// The executor may call `factory` any number of times, from any thread. The default drops
+    /// it.
+    fn set_provider_factory(
+        &mut self,
+        _factory: impl Fn() -> ProviderResult<EvmStateProviderBox> + Send + Sync + 'static,
+    ) {
     }
 
     /// Returns receipts accumulated so far.
@@ -1140,8 +1198,12 @@ where
         }
 
         executor.apply_pre_execution_changes()?;
-        for transaction in block.transactions_recovered() {
-            executor.execute_transaction(transaction)?;
+        let mut transactions = block.transactions_recovered().peekable();
+        while transactions.peek().is_some() {
+            let wave = transactions.by_ref().take(executor.next_wave_len().get());
+            for (_, result) in executor.execute_wave(wave, None) {
+                result?;
+            }
         }
         let (output, block_access_list) = executor.finish_with_block_access_list()?;
         Ok((output, block_access_list))
