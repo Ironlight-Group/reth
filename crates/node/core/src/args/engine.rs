@@ -58,7 +58,6 @@ pub struct DefaultEngineValues {
     share_execution_cache_with_payload_builder: bool,
     share_sparse_trie_with_payload_builder: bool,
     suppress_persistence_during_build: bool,
-    persist_finalized_only: bool,
 }
 
 impl DefaultEngineValues {
@@ -248,12 +247,6 @@ impl DefaultEngineValues {
         self.suppress_persistence_during_build = v;
         self
     }
-
-    /// Set whether persistence is capped at the finalized block by default
-    pub const fn with_persist_finalized_only(mut self, v: bool) -> Self {
-        self.persist_finalized_only = v;
-        self
-    }
 }
 
 impl Default for DefaultEngineValues {
@@ -288,7 +281,6 @@ impl Default for DefaultEngineValues {
             share_execution_cache_with_payload_builder: false,
             share_sparse_trie_with_payload_builder: false,
             suppress_persistence_during_build: false,
-            persist_finalized_only: false,
         }
     }
 }
@@ -548,16 +540,6 @@ pub struct EngineArgs {
     )]
     pub suppress_persistence_during_build: bool,
 
-    /// Persist blocks only up to the finalized block.
-    ///
-    /// When enabled, no block is persisted until a finalized block is known, and persistence
-    /// never passes the finalized block.
-    #[arg(
-        long = "engine.persist-finalized-only",
-        default_value_t = DefaultEngineValues::get_global().persist_finalized_only,
-    )]
-    pub persist_finalized_only: bool,
-
     /// Reuse transaction prewarming results during block execution instead of executing
     /// transactions again when their prewarm reads are still valid.
     #[arg(
@@ -613,7 +595,6 @@ impl Default for EngineArgs {
             share_execution_cache_with_payload_builder,
             share_sparse_trie_with_payload_builder,
             suppress_persistence_during_build,
-            persist_finalized_only,
         } = DefaultEngineValues::get_global().clone();
         Self {
             persistence_threshold,
@@ -648,7 +629,6 @@ impl Default for EngineArgs {
             share_execution_cache_with_payload_builder,
             share_sparse_trie_with_payload_builder,
             suppress_persistence_during_build,
-            persist_finalized_only,
             prewarm_reuse: false,
             #[cfg(feature = "trie-debug")]
             proof_jitter: None,
@@ -751,7 +731,6 @@ impl EngineArgs {
                 self.share_sparse_trie_with_payload_builder,
             )
             .with_suppress_persistence_during_build(self.suppress_persistence_during_build)
-            .with_persist_finalized_only(self.persist_finalized_only)
             .with_prewarm_reuse(self.prewarm_reuse);
         #[cfg(feature = "trie-debug")]
         let config = config.with_proof_jitter(self.proof_jitter);
@@ -961,7 +940,6 @@ mod tests {
             share_execution_cache_with_payload_builder: false,
             share_sparse_trie_with_payload_builder: false,
             suppress_persistence_during_build: false,
-            persist_finalized_only: false,
             prewarm_reuse: true,
             #[cfg(feature = "trie-debug")]
             proof_jitter: None,
@@ -1196,18 +1174,5 @@ mod tests {
         .args;
         assert!(args.share_sparse_trie_with_payload_builder);
         assert!(args.tree_config().share_sparse_trie_with_payload_builder());
-    }
-
-    #[test]
-    fn test_parse_persist_finalized_only_flag() {
-        let args = CommandParser::<EngineArgs>::parse_from(["reth"]).args;
-        assert!(!args.persist_finalized_only);
-        assert!(!args.tree_config().persist_finalized_only());
-
-        let args =
-            CommandParser::<EngineArgs>::parse_from(["reth", "--engine.persist-finalized-only"])
-                .args;
-        assert!(args.persist_finalized_only);
-        assert!(args.tree_config().persist_finalized_only());
     }
 }
