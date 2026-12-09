@@ -52,13 +52,13 @@ fn block_with_an_over_limit_transaction() -> (EthEvmConfig, InMemoryDB, Recovere
 }
 
 #[test]
-fn a_wave_without_stop_ends_at_its_first_error() {
+fn a_wave_ends_at_its_first_error() {
     let (evm_config, mut db, block) = block_with_an_over_limit_transaction();
     let mut executor = evm_config.executor_for_block(&mut db, &block).unwrap();
     executor.apply_pre_execution_changes().unwrap();
     assert_eq!(executor.next_wave_len(), NonZeroUsize::MIN);
 
-    let results = executor.execute_wave(block.transactions_recovered(), None);
+    let results = executor.execute_wave(block.transactions_recovered());
 
     assert_eq!(results.len(), 2);
     assert!(matches!(results[0], (0, Ok(_))));
@@ -73,36 +73,4 @@ fn a_wave_without_stop_ends_at_its_first_error() {
         )
     ));
     assert_eq!(executor.receipts().len(), 1);
-}
-
-#[test]
-fn a_wave_with_stop_runs_past_an_error_and_leaves_out_what_stop_cuts() {
-    let (evm_config, mut db, block) = block_with_an_over_limit_transaction();
-    let mut executor = evm_config.executor_for_block(&mut db, &block).unwrap();
-    executor.apply_pre_execution_changes().unwrap();
-
-    let mut asked = Vec::new();
-    let results = executor.execute_wave(
-        block.transactions_recovered(),
-        Some(&mut |executor, index| {
-            asked.push((index, executor.receipts().len()));
-            index == 3
-        }),
-    );
-
-    assert_eq!(asked, [(0, 0), (1, 1), (2, 1), (3, 2)]);
-    assert_eq!(results.len(), 3);
-    assert!(matches!(results[0], (0, Ok(_))));
-    assert!(matches!(
-        &results[1],
-        (1, Err(err)) if matches!(
-            err.as_validation(),
-            Some(BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas {
-                transaction_gas_limit: 2_500_000,
-                block_available_gas: 1_479_000,
-            })
-        )
-    ));
-    assert!(matches!(results[2], (2, Ok(_))));
-    assert_eq!(executor.receipts().len(), 2);
 }

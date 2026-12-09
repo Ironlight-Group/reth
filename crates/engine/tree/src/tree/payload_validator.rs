@@ -1207,7 +1207,7 @@ where
 
             let wave_start = Instant::now();
             let wave = transactions.by_ref().take(executor.next_wave_len().get());
-            let results = executor.execute_wave(wave, None);
+            let results = executor.execute_wave(wave);
             executed += results.len();
             for (_, result) in results {
                 result?;

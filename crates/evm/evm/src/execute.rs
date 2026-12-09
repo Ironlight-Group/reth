@@ -508,32 +508,22 @@ pub trait BlockExecutor: Sized {
     ///
     /// Returns one `(index, result)` pair per transaction it ran, in the order of `txs`, where
     /// `index` is the transaction's position in `txs`. An `Ok` transaction is committed and has
-    /// its receipt. An `Err` transaction changed nothing.
+    /// its receipt. An `Err` transaction changed nothing. An executor that builds a block may
+    /// leave a transaction out, which then has no pair and changed nothing, and may run past an
+    /// error; otherwise the pairs end at the first error.
     ///
-    /// `stop(executor, index)` returns whether to leave `txs[index]` out, given the executor as
-    /// committed so far. It is called on the calling thread before the transaction is
-    /// committed, and may be called more than once for an index. A transaction left out has no
-    /// pair and changed nothing. With `stop`, the wave runs past an error. With `None`, nothing
-    /// is left out and the pairs end at the first error.
-    ///
-    /// The default runs `txs` in order with [`Self::execute_transaction`].
-    #[expect(clippy::type_complexity)]
+    /// The default runs `txs` in order with [`Self::execute_transaction`] and ends at the first
+    /// error.
     fn execute_wave(
         &mut self,
         txs: impl IntoIterator<Item = impl ExecutorTx<Self>>,
-        mut stop: Option<&mut dyn FnMut(&Self, usize) -> bool>,
     ) -> Vec<(usize, Result<GasOutput, BlockExecutionError>)> {
         let mut results = Vec::new();
         for (index, tx) in txs.into_iter().enumerate() {
-            if let Some(stop) = &mut stop &&
-                stop(self, index)
-            {
-                continue
-            }
             let result = self.execute_transaction(tx);
             let failed = result.is_err();
             results.push((index, result));
-            if failed && stop.is_none() {
+            if failed {
                 break
             }
         }
@@ -1201,7 +1191,7 @@ where
         let mut transactions = block.transactions_recovered().peekable();
         while transactions.peek().is_some() {
             let wave = transactions.by_ref().take(executor.next_wave_len().get());
-            for (_, result) in executor.execute_wave(wave, None) {
+            for (_, result) in executor.execute_wave(wave) {
                 result?;
             }
         }
