@@ -1208,11 +1208,14 @@ where
             let wave_start = Instant::now();
             let wave = transactions.by_ref().take(executor.next_wave_len().get());
             let results = executor.execute_wave(wave);
-            executed += results.len();
+            let ran = results.len();
+            executed += ran;
             for (_, result) in results {
                 result?;
             }
-            self.metrics.record_transaction_execution(wave_start.elapsed());
+            // The histogram is per transaction, so a wave records its mean.
+            let per_tx = wave_start.elapsed() / u32::try_from(ran.max(1)).unwrap_or(u32::MAX);
+            self.metrics.record_transaction_execution(per_tx);
 
             // advance the shared counter so prewarm workers skip already-executed txs
             executed_tx_index.store(executed, Ordering::Relaxed);
