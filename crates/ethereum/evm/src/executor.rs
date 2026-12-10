@@ -744,7 +744,11 @@ mod tests {
             Ok(Bytecode::default())
         }
 
-        fn get_storage(&mut self, _address: &Address, _key: &Word) -> Result<Word, Self::Error> {
+        fn get_storage(
+            &mut self,
+            _account: &evm2::AccountKey,
+            _word: &evm2::WordIndex,
+        ) -> Result<Word, Self::Error> {
             Ok(Word::ZERO)
         }
 
