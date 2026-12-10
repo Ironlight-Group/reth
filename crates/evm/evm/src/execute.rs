@@ -14,7 +14,7 @@ use alloy_eips::{
     eip2930::AccessList,
 };
 use alloy_primitives::{Address, B256};
-use core::{fmt::Debug, num::NonZeroUsize};
+use core::fmt::Debug;
 use evm2::interpreter::{Interpreter, Message, MessageResult};
 use reth_execution_types::{BlockExecutionResult, StateUpdate};
 use reth_primitives_traits::{
@@ -494,40 +494,27 @@ pub trait BlockExecutor: Sized {
         self.execute_transaction_with_result_closure(transaction, |_| {})
     }
 
-    /// Returns how many of the block's next transactions make its next wave, which is what the
-    /// next [`Self::execute_wave`] call takes.
+    /// Executes and commits every transaction of the block, after
+    /// [`Self::apply_pre_execution_changes`].
     ///
-    /// Callers ask after [`Self::apply_pre_execution_changes`] and after each wave. The default
-    /// is one transaction per wave.
-    fn next_wave_len(&self) -> NonZeroUsize {
-        NonZeroUsize::MIN
-    }
-
-    /// Executes and commits one wave: transactions the executor may run in any order, with
-    /// results as if they ran in the order of `txs`.
+    /// Calls `on_wave` each time it has committed more, with how many transactions ran and the
+    /// receipts they added, which may be none: a transaction may append no receipt until
+    /// finalization. Calls add up to every transaction of `txs`, in order. Ends at the first
+    /// error, `on_wave`'s included; transactions before it are committed and reported.
     ///
-    /// Returns one `(index, result)` pair per transaction it ran, in the order of `txs`, where
-    /// `index` is the transaction's position in `txs`. An `Ok` transaction is committed and has
-    /// its receipt. An `Err` transaction changed nothing. An executor that builds a block may
-    /// leave a transaction out, which then has no pair and changed nothing, and may run past an
-    /// error; otherwise the pairs end at the first error.
-    ///
-    /// The default runs `txs` in order with [`Self::execute_transaction`] and ends at the first
-    /// error.
-    fn execute_wave(
+    /// The default runs `txs` one at a time with [`Self::execute_transaction`] and calls
+    /// `on_wave(1, ..)` after each.
+    fn verify(
         &mut self,
         txs: impl IntoIterator<Item = impl ExecutorTx<Self>>,
-    ) -> Vec<(usize, Result<GasOutput, BlockExecutionError>)> {
-        let mut results = Vec::new();
-        for (index, tx) in txs.into_iter().enumerate() {
-            let result = self.execute_transaction(tx);
-            let failed = result.is_err();
-            results.push((index, result));
-            if failed {
-                break
-            }
+        mut on_wave: impl FnMut(usize, &[Self::Receipt]) -> Result<(), BlockExecutionError>,
+    ) -> Result<(), BlockExecutionError> {
+        for tx in txs {
+            let before = self.receipts().len();
+            self.execute_transaction(tx)?;
+            on_wave(1, &self.receipts()[before..])?;
         }
-        results
+        Ok(())
     }
 
     /// Offers a way to open more state providers at the state the executor's database reads,
@@ -1188,13 +1175,7 @@ where
         }
 
         executor.apply_pre_execution_changes()?;
-        let mut transactions = block.transactions_recovered().peekable();
-        while transactions.peek().is_some() {
-            let wave = transactions.by_ref().take(executor.next_wave_len().get());
-            for (_, result) in executor.execute_wave(wave) {
-                result?;
-            }
-        }
+        executor.verify(block.transactions_recovered(), |_, _| Ok(()))?;
         let (output, block_access_list) = executor.finish_with_block_access_list()?;
         Ok((output, block_access_list))
     }

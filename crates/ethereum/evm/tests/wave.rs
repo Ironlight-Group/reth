@@ -1,15 +1,15 @@
-//! Wave execution tests.
+//! Block verification tests.
 
 use alloy_consensus::{constants::ETH_TO_WEI, TxLegacy};
 use alloy_primitives::{address, Address, Bytes, TxKind, U256};
 use evm2::evm::{AccountInfo, InMemoryDB};
 use reth_chainspec::{ChainSpecBuilder, MAINNET};
 use reth_ethereum_primitives::{Block, BlockBody, Transaction};
-use reth_evm::{BlockExecutor, BlockValidationError, ConfigureEvm};
+use reth_evm::{BlockExecutionError, BlockExecutor, BlockValidationError, ConfigureEvm};
 use reth_evm_ethereum::EthEvmConfig;
 use reth_primitives_traits::{Block as _, RecoveredBlock};
 use reth_testing_utils::generators::{self, sign_tx_with_key_pair};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::sync::Arc;
 
 /// A block of a transfer, a transaction whose gas limit is above the block's, and two more
 /// transfers, with the database its sender is funded in.
@@ -52,25 +52,45 @@ fn block_with_an_over_limit_transaction() -> (EthEvmConfig, InMemoryDB, Recovere
 }
 
 #[test]
-fn a_wave_ends_at_its_first_error() {
+fn verify_ends_at_its_first_error() {
     let (evm_config, mut db, block) = block_with_an_over_limit_transaction();
     let mut executor = evm_config.executor_for_block(&mut db, &block).unwrap();
     executor.apply_pre_execution_changes().unwrap();
-    assert_eq!(executor.next_wave_len(), NonZeroUsize::MIN);
 
-    let results = executor.execute_wave(block.transactions_recovered());
+    let mut waves = Vec::new();
+    let err = executor
+        .verify(block.transactions_recovered(), |ran, receipts| {
+            waves.push((ran, receipts.len()));
+            Ok(())
+        })
+        .unwrap_err();
 
-    assert_eq!(results.len(), 2);
-    assert!(matches!(results[0], (0, Ok(_))));
+    assert_eq!(waves, [(1, 1)]);
     assert!(matches!(
-        &results[1],
-        (1, Err(err)) if matches!(
-            err.as_validation(),
-            Some(BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas {
-                transaction_gas_limit: 2_500_000,
-                block_available_gas: 1_479_000,
-            })
-        )
+        err.as_validation(),
+        Some(BlockValidationError::TransactionGasLimitMoreThanAvailableBlockGas {
+            transaction_gas_limit: 2_500_000,
+            block_available_gas: 1_479_000,
+        })
     ));
+    assert_eq!(executor.receipts().len(), 1);
+}
+
+#[test]
+fn verify_ends_at_the_first_error_of_on_wave() {
+    let (evm_config, mut db, block) = block_with_an_over_limit_transaction();
+    let mut executor = evm_config.executor_for_block(&mut db, &block).unwrap();
+    executor.apply_pre_execution_changes().unwrap();
+
+    let mut calls = 0;
+    let err = executor
+        .verify(block.transactions_recovered(), |_, _| {
+            calls += 1;
+            Err(BlockExecutionError::msg("stop"))
+        })
+        .unwrap_err();
+
+    assert_eq!(calls, 1);
+    assert!(err.to_string().contains("stop"));
     assert_eq!(executor.receipts().len(), 1);
 }
